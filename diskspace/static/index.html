@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiskSpace</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%233b9dff' d='M1 1h8v14H1z'/%3E%3Cpath fill='%23ff7a2f' d='M10 1h5v8h-5z'/%3E%3Cpath fill='%2300c9a0' d='M10 10h5v5h-5z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<main id="start" class="centre" hidden>
+  <h1>What is taking up space?</h1>
+  <p>Choose a folder to measure. DiskSpace only looks: it never moves, renames or deletes anything.</p>
+  <button type="button" class="primary" data-act="pick">Choose folder…</button>
+  <form id="path-form">
+    <label for="path">Or enter a path</label>
+    <div class="row">
+      <input id="path" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="~/Downloads">
+      <button type="submit">Measure</button>
+    </div>
+  </form>
+  <p id="start-message" class="message" role="alert"></p>
+  <button type="button" id="back-to-results" class="plain" hidden>Back to the last results</button>
+</main>
+
+<main id="scanning" class="centre" hidden>
+  <h1>Measuring…</h1>
+  <p class="count"><strong id="scan-bytes"></strong><span id="scan-files"></span></p>
+  <p id="scan-current" class="path"></p>
+  <p id="scan-stuck" role="status" hidden>Still waiting on this folder. If macOS is asking for permission in another window, answer it to continue.</p>
+  <button type="button" data-act="cancel">Cancel</button>
+</main>
+
+<div id="results" hidden>
+  <header>
+    <button type="button" id="up" data-act="up">↑ Up</button>
+    <nav aria-label="Folder"><ol id="trail"></ol></nav>
+    <div class="actions">
+      <button type="button" data-act="rescan">Rescan</button>
+      <button type="button" data-act="start">Choose folder…</button>
+    </div>
+  </header>
+  <main id="view">
+    <section id="map-side" aria-labelledby="total">
+      <div class="summary">
+        <h1 id="total"></h1>
+        <p id="facts"></p>
+      </div>
+      <div id="map" role="group" aria-label="Blocks sized by space. Use the arrow keys to move between them."></div>
+      <div class="below">
+        <ul id="legend" aria-label="Types in this folder"></ul>
+        <button type="button" id="smaller" class="plain" hidden></button>
+      </div>
+      <p id="notes" class="message"></p>
+    </section>
+    <aside aria-labelledby="top-title">
+      <h2 id="top-title">Ten biggest</h2>
+      <ol id="top"></ol>
+    </aside>
+  </main>
+</div>
+
+<div id="tip" hidden aria-hidden="true"></div>
+
+<dialog id="details" aria-labelledby="details-title">
+  <h2 id="details-title"></h2>
+  <div id="details-body"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<noscript>DiskSpace needs JavaScript.</noscript>
+<script src="/app.js"></script>
+</body>
+</html>

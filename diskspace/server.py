@@ -1,0 +1,178 @@
+"""The local web server: the page, and a few read-only questions it can ask."""
+
+import hmac
+import json
+import secrets
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from .scanner import ScanError, Scanner
+
+STATIC = Path(__file__).parent / "static"
+PAGES = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/style.css": ("style.css", "text/css"),
+}
+MAX_BODY = 64 * 1024
+PICK_SCRIPT = ("activate", 'POSIX path of (choose folder with prompt "Choose a folder to measure")')
+
+
+class PickError(Exception):
+    pass
+
+
+def pick_folder():
+    """Show the Mac's folder dialog. Returns None if it is cancelled."""
+    command = ["/usr/bin/osascript"]
+    for line in PICK_SCRIPT:
+        command += ["-e", line]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+    except OSError:
+        raise PickError("The folder dialog could not be opened. Type the path instead.") from None
+    if result.returncode == 0:
+        return result.stdout.removesuffix("\n")
+    if "-128" in result.stderr:
+        return None
+    raise PickError("The folder dialog could not be opened. Type the path instead.")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.scanner = Scanner()
+        self.token = secrets.token_urlsafe(24)
+        self.dialog = threading.Lock()
+        self.hosts = {f"127.0.0.1:{self.server_port}", f"localhost:{self.server_port}"}
+        # After "#" so that the token is never sent as part of a page address.
+        self.url = f"http://127.0.0.1:{self.server_port}/#{self.token}"
+
+
+def create_server(port=0):
+    return Server(port)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Server
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if not self._host_is_ours():
+            return
+        if url.path in PAGES:
+            name, kind = PAGES[url.path]
+            self._send(200, (STATIC / name).read_bytes(), f"{kind}; charset=utf-8")
+        elif not self._has_token():
+            return
+        elif url.path == "/api/status":
+            self._json(200, self.server.scanner.status())
+        elif url.path == "/api/folder":
+            self._folder(parse_qs(url.query))
+        else:
+            self._error(404, "Not found.")
+
+    def do_POST(self):
+        self.close_connection = True  # an unread body must not become the next request
+        if not self._host_is_ours() or not self._has_token():
+            return
+        if self.path == "/api/pick":
+            self._pick()
+        elif self.path == "/api/scan":
+            self._scan()
+        elif self.path == "/api/cancel":
+            self.server.scanner.cancel()
+            self._json(200, {})
+        else:
+            self._error(404, "Not found.")
+
+    def _pick(self):
+        if not self.server.dialog.acquire(blocking=False):
+            self._error(409, "The folder dialog is already open. It may be behind this window.")
+            return
+        try:
+            self._json(200, {"path": pick_folder()})
+        except PickError as error:
+            self._error(500, str(error))
+        finally:
+            self.server.dialog.release()
+
+    def _scan(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= MAX_BODY:
+                raise ValueError
+            path = json.loads(self.rfile.read(length))["path"]
+            if not isinstance(path, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            self._error(400, "That request could not be read.")
+            return
+        try:
+            self.server.scanner.start(path)
+        except ScanError as error:
+            self._error(400, str(error))
+        else:
+            self._json(200, {})
+
+    def _folder(self, query):
+        tree = self.server.scanner.tree
+        try:
+            scan, folder = int(query["scan"][0]), int(query["id"][0])
+        except (KeyError, ValueError):
+            self._error(400, "That request could not be read.")
+            return
+        if not tree or tree.scan_id != scan or not 0 <= folder < len(tree.folders):
+            self._error(404, "That folder is not in the latest scan.")
+            return
+        self._json(200, tree.describe(folder))
+
+    def _host_is_ours(self):
+        # Stops another website from reaching us through a name it controls.
+        if self.headers.get("Host") in self.server.hosts:
+            return True
+        self._error(403, "Forbidden.")
+        return False
+
+    def _has_token(self):
+        sent = self.headers.get("X-Token", "").encode()
+        if hmac.compare_digest(sent, self.server.token.encode()):
+            return True
+        self._error(403, "Open DiskSpace with the address shown in the terminal.")
+        return False
+
+    def _error(self, status, message):
+        self._json(status, {"error": message})
+
+    def _json(self, status, value):
+        self._send(status, json.dumps(value).encode(), "application/json")
+
+    def _send(self, status, body, kind):
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            )
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True  # the page was closed
+
+    def log_message(self, *args):
+        pass

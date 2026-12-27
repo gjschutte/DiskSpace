@@ -1,0 +1,7 @@
+[project]
+name = "diskspace"
+version = "0.1.0"
+description = "See what is taking up space on your Mac. Read-only."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []

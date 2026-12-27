@@ -1,0 +1,252 @@
+"""Measure a folder without changing it.
+
+Only listings and file attributes are read; no file is ever opened.
+"""
+
+import gc
+import os
+import threading
+import time
+from array import array
+
+from .filetypes import APPS, OTHER, TYPES, file_type, is_bundle
+
+SF_DATALESS = 0x40000000  # macOS: contents live in iCloud and are not on this disk
+
+# Why a folder's contents are missing from the results.
+READ, DENIED, IN_CLOUD, OTHER_DRIVE = "ok", "denied", "cloud", "drive"
+
+
+class ScanError(Exception):
+    """A problem to show to the person using the app."""
+
+
+class Folder:
+    __slots__ = ("id", "name", "parent", "folders", "names", "numbers",
+                 "size", "files", "mix", "state", "in_bundle")
+
+    def __init__(self, id, name, parent, in_bundle):
+        self.id = id
+        self.name = name
+        self.parent = parent
+        self.in_bundle = in_bundle
+        self.folders = []
+        self.names = []
+        # Three numbers per file: bytes on disk, length, modified time. Bytes on
+        # disk is -1 for another name of a hard-linked file already counted.
+        self.numbers = array("q")
+        self.size = 0
+        self.files = 0
+        self.mix = [0] * len(TYPES)
+        self.state = READ
+
+    def type_of(self, name):
+        return APPS if self.in_bundle else file_type(name)
+
+
+class Tree:
+    """The finished result of one scan."""
+
+    def __init__(self, scan_id, path):
+        self.scan_id = scan_id
+        self.path = path
+        self.folders = []  # parents always come before their children
+        self.finished = 0.0
+        self.unreadable = 0
+        self.in_cloud = 0
+        self.other_drives = 0
+
+    def add(self, name, parent=None):
+        inherited = parent.in_bundle if parent else any(map(is_bundle, self.path.split(os.sep)))
+        folder = Folder(len(self.folders), name, parent, inherited or is_bundle(name))
+        self.folders.append(folder)
+        if parent:
+            parent.folders.append(folder)
+        return folder
+
+    def add_up(self):
+        for folder in reversed(self.folders):
+            parent = folder.parent
+            if parent:
+                parent.size += folder.size
+                parent.files += folder.files
+                for index, size in enumerate(folder.mix):
+                    parent.mix[index] += size
+
+    def describe(self, folder_id):
+        """Everything directly inside one folder, biggest first."""
+        folder = self.folders[folder_id]
+        items = [
+            {
+                "folder": child.id, "name": child.name, "size": child.size, "files": child.files,
+                "mix": child.mix, "state": child.state,
+                "type": child.mix.index(max(child.mix)) if child.size else OTHER,
+            }
+            for child in folder.folders
+        ]
+        numbers = folder.numbers
+        for index, name in enumerate(folder.names):
+            size, length, modified = numbers[index * 3:index * 3 + 3]
+            items.append({
+                "name": name, "size": max(size, 0), "length": length, "modified": modified,
+                "type": folder.type_of(name), "counted": size >= 0,
+            })
+        items.sort(key=lambda item: (-item["size"], item["name"].lower()))
+
+        trail = []
+        step = folder
+        while step:
+            trail.append({"folder": step.id, "name": step.name})
+            step = step.parent
+        trail.reverse()
+        return {
+            "scan": self.scan_id, "folder": folder.id, "trail": trail, "state": folder.state,
+            "path": os.path.join(self.path, *(step["name"] for step in trail[1:])),
+            "size": folder.size, "files": folder.files, "mix": folder.mix, "items": items,
+            "finished": self.finished, "unreadable": self.unreadable,
+            "inCloud": self.in_cloud, "otherDrives": self.other_drives,
+        }
+
+
+class Scanner:
+    """Runs one scan at a time and keeps the latest finished tree in memory."""
+
+    def __init__(self):
+        self.tree = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._scans = 0
+        self._state = "idle"
+        self._error = ""
+        self._files = self._bytes = 0
+        self._current = ""
+
+    def start(self, path):
+        path = os.path.expanduser(path.strip())
+        if not os.path.isabs(path):
+            raise ScanError("Enter the full path of a folder, such as ~/Downloads.")
+        try:
+            path = os.path.realpath(path)
+            is_folder = os.path.isdir(path)
+        except ValueError:  # a character no path can contain
+            is_folder = False
+        if not is_folder:
+            raise ScanError("There is no folder at that path.")
+        with self._lock:
+            if self._state == "scanning":
+                raise ScanError("A scan is already running.")
+            self._scans += 1
+            self._stop.clear()
+            self._state, self._error = "scanning", ""
+            self._files = self._bytes = 0
+            self._current = path
+            self._thread = threading.Thread(target=self._run, args=(self._scans, path), daemon=True)
+            self._thread.start()
+
+    def cancel(self):
+        self._stop.set()
+
+    def wait(self, timeout=None):
+        if self._thread:
+            self._thread.join(timeout)
+
+    def status(self):
+        tree = self.tree
+        return {
+            "state": self._state, "error": self._error, "files": self._files,
+            "bytes": self._bytes, "current": self._current,
+            "scan": tree.scan_id if tree else None, "path": tree.path if tree else None,
+        }
+
+    def _run(self, scan_id, path):
+        # A scan allocates millions of long-lived objects; pausing the garbage
+        # collector keeps it from re-examining them all again and again.
+        gc.disable()
+        try:
+            tree = self._walk(scan_id, path)
+            if tree:
+                self.tree = tree
+            self._state = "done" if tree else "cancelled"
+        except Exception as error:
+            self._error = f"The scan stopped unexpectedly: {error}"
+            self._state = "error"
+        finally:
+            tree = None
+            gc.enable()
+            gc.collect()
+
+    def _walk(self, scan_id, path):
+        tree = Tree(scan_id, path)
+        root = tree.add(os.path.basename(path) or path)
+        info = os.stat(path)
+        drives = {info.st_dev}
+        try:
+            # The Mac's own disk is two joined volumes: "/" and its data volume.
+            drives.add(os.stat("/System/Volumes/Data").st_dev)
+        except OSError:
+            pass
+        any_drive = path == "/Volumes"
+
+        pending = [(root, path)]
+        if getattr(info, "st_flags", 0) & SF_DATALESS:
+            root.state = IN_CLOUD
+            tree.in_cloud += 1
+            pending = []
+        linked = set()
+        while pending:
+            if self._stop.is_set():
+                return None
+            folder, folder_path = pending.pop()
+            self._current = folder_path
+            try:
+                with os.scandir(folder_path) as entries:
+                    for entry in entries:
+                        self._measure(entry, folder, tree, drives, any_drive, linked, pending)
+            except FileNotFoundError:
+                pass  # it disappeared while we were scanning
+            except OSError:
+                folder.state = DENIED
+                tree.unreadable += 1
+            folder.files = len(folder.names)
+            self._files += folder.files
+            self._bytes += folder.size
+        tree.add_up()
+        tree.finished = time.time()
+        return tree
+
+    def _measure(self, entry, folder, tree, drives, any_drive, linked, pending):
+        try:
+            info = entry.stat(follow_symlinks=False)
+            is_folder = entry.is_dir(follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        except OSError:
+            tree.unreadable += 1
+            return
+
+        if is_folder:
+            if entry.path == "/System/Volumes":
+                return  # the same files again, seen from the other side
+            child = tree.add(entry.name, folder)
+            if getattr(info, "st_flags", 0) & SF_DATALESS:
+                child.state = IN_CLOUD  # listing it would make macOS download it
+                tree.in_cloud += 1
+            elif info.st_dev not in drives and not any_drive:
+                child.state = OTHER_DRIVE
+                tree.other_drives += 1
+            else:
+                pending.append((child, entry.path))
+            return
+
+        size = info.st_blocks * 512
+        if info.st_nlink > 1:
+            identity = (info.st_dev, info.st_ino)
+            if identity in linked:
+                size = -1
+            linked.add(identity)
+        folder.names.append(entry.name)
+        folder.numbers.extend((size, info.st_size, int(info.st_mtime)))
+        if size > 0:
+            folder.size += size
+            folder.mix[folder.type_of(entry.name)] += size
