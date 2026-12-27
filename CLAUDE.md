@@ -1,0 +1,42 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+DiskSpace is a local web app that shows what takes up space on a Mac as a treemap. Python 3.12+ standard library only, plus plain JavaScript and CSS: no dependencies, no build step, no linter configured.
+
+## Commands
+
+```sh
+uv run main.py                       # start and open the browser
+uv run main.py --no-browser --port 8000
+uv run python -m unittest            # all tests
+uv run python -m unittest tests.test_scanner.ScannerTest.test_hard_links_count_once
+```
+
+The tests cover only the Python side; check changes to `diskspace/static/` in a browser. Static files are read from disk on every request, so a page reload picks up edits, while Python changes need a restart.
+
+## Rules the code depends on
+
+- **Read-only.** The app never opens, moves or changes the files it measures; the scanner uses only `scandir` and `stat`. `test_scan_changes_nothing` guards this.
+- **Never list an iCloud folder that is not downloaded** (`SF_DATALESS`): listing it makes macOS download it.
+- **File names are untrusted.** The page inserts them as text (`make()` / `append`), never as HTML.
+- **The server is private.** It binds to 127.0.0.1, checks the `Host` header on every request, and requires `X-Token` on every `/api/` call. The token travels in the URL fragment, which `app.js` moves to `sessionStorage`; it must not appear in served pages.
+- **The Content-Security-Policy is strict** (`_send` in `server.py`): no inline scripts, `<style>` blocks or `style="..."` attributes, and nothing from other origins. Setting `element.style` from JavaScript is fine. New static files must be added to `PAGES`.
+
+## How it fits together
+
+1. `POST /api/scan` starts `Scanner`'s single background thread. The page polls `/api/status` every 200 ms.
+2. The scan builds a `Tree` in memory. `Scanner.tree` is replaced only when a scan finishes, so a cancelled or failed scan leaves the previous result in place.
+3. The page fetches one folder at a time with `/api/folder?scan=<scan id>&id=<folder id>`, answered by `Tree.describe()`. An old scan id gives a 404.
+
+Details that span files or are easy to break:
+
+- **Types are sent as positions, not names.** The order of `TYPES` in `filetypes.py` must match `TYPES` in `app.js`. The CSS has a colour pair (`--video`, `--video-2`) and a `t-<name>` class for each type.
+- **A folder's id is its index in `Tree.folders`**, where parents always come before their children. `add_up()` relies on that order to total sizes in one reverse pass.
+- **Files are not objects.** To keep scans of millions of files small, a `Folder` stores `names` and a flat `array` with three numbers per file: bytes on disk, length, modified time. Bytes on disk is -1 for a further hard link to a file already counted.
+- **Size means space on disk** (`st_blocks * 512`), shown in decimal units like Finder.
+- **Everything inside a bundle** (`.app`, `.framework` and so on) counts as type `apps`, whatever its extension.
+- **Drives:** a scan stays on its starting drive and the Mac's data volume. `/System/Volumes` is skipped because it shows the same files again; `/Volumes` is the one path that crosses drives.
+- **Folder states** (`ok`, `denied`, `cloud`, `drive`) are defined in `scanner.py` and explained to the user by `STATES` in `app.js`.
+- `describe()` returns items biggest first, and both the treemap layout and the "Ten biggest" list rely on that.
+- Browser history entries hold `{scan, folder}`. After a rescan, folder ids change, so `follow(names)` finds its way back by folder name.
