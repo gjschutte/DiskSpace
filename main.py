@@ -7,9 +7,15 @@ import webbrowser
 from diskspace.server import create_server
 
 
+def port_number(text: str) -> int:
+    if not text.isdecimal() or int(text) > 65535:
+        raise argparse.ArgumentTypeError("the port must be a number from 0 to 65535")
+    return int(text)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="See what is taking up space on this computer.")
-    parser.add_argument("--port", type=int, default=0, help="port to use (default: any free port)")
+    parser.add_argument("--port", type=port_number, default=0, help="port to use (default: any free port)")
     parser.add_argument("--no-browser", action="store_true", help="print the address without opening it")
     args = parser.parse_args()
 
