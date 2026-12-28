@@ -20,6 +20,7 @@ const map = $("map"), tip = $("tip"), details = $("details");
 
 let view = null;       // the folder on screen, as sent by the server
 let small = [];        // its items without a block of their own
+let drawn = null;      // the folder the map last showed
 let status = {};
 let request = 0;       // ignores answers that arrive after a newer request
 
@@ -157,7 +158,9 @@ function drawMap() {
   if (!view) return;
   const width = map.clientWidth, height = map.clientHeight;
   if (!width || !height) return;
-  const focused = map.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  // Keep the focus when the same folder is drawn again, such as after a resize.
+  const focused = drawn === view && map.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  drawn = view;
   const pixels = view.size ? (width * height) / view.size : 0;
   let cut = view.items.findIndex((item) => item.size * pixels < MIN_AREA);
   if (cut < 0) cut = view.items.length;
@@ -460,6 +463,7 @@ map.addEventListener("click", (event) => {
 });
 
 map.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return; // a browser shortcut
   const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
   const next = step && (step > 0 ? event.target.nextElementSibling : event.target.previousElementSibling);
   if (!step) return;
@@ -491,7 +495,7 @@ $("smaller").addEventListener("click", showSmall);
 $("back-to-results").addEventListener("click", () => go(view?.scan === status.scan ? view.folder : 0));
 $("path-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  scan($("path").value);
+  scan($("path").value.trim());
 });
 
 function restore(place) {
@@ -501,6 +505,11 @@ function restore(place) {
   else go(0, { record: false }); // from before a rescan
 }
 addEventListener("popstate", (event) => restore(event.state));
+addEventListener("hashchange", () => { // a new address was pasted into this tab
+  if (location.hash.length < 2) return;
+  takeToken();
+  location.reload();
+});
 new ResizeObserver(drawMap).observe(map);
 
 (async () => {

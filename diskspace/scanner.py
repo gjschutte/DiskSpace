@@ -123,7 +123,7 @@ class Scanner:
         self._current = ""
 
     def start(self, path):
-        path = os.path.expanduser(path.strip())
+        path = os.path.expanduser(path)
         if not os.path.isabs(path):
             raise ScanError("Enter the full path of a folder, such as ~/Downloads.")
         try:
@@ -152,9 +152,12 @@ class Scanner:
             self._thread.join(timeout)
 
     def status(self):
+        # The state comes first: the scan sets it last, so "done" always goes
+        # with the new tree.
+        state = self._state
         tree = self.tree
         return {
-            "state": self._state, "error": self._error, "files": self._files,
+            "state": state, "error": self._error, "files": self._files,
             "bytes": self._bytes, "current": self._current,
             "scan": tree.scan_id if tree else None, "path": tree.path if tree else None,
         }

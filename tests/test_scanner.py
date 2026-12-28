@@ -1,13 +1,17 @@
 import os
+import re
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from diskspace import scanner as scanner_module
 from diskspace.filetypes import TYPES, file_type
-from diskspace.scanner import DENIED, IN_CLOUD, SF_DATALESS, ScanError, Scanner
+from diskspace.scanner import DENIED, IN_CLOUD, OTHER_DRIVE, READ, SF_DATALESS, ScanError, Scanner
+
+STATIC = Path(scanner_module.__file__).parent / "static"
 
 
 def scan(path):
@@ -15,6 +19,35 @@ def scan(path):
     scanner.start(str(path))
     scanner.wait(20)
     return scanner
+
+
+def walk_drives(path, folders):
+    """Scan a made-up disk: `folders` maps each folder's path to its drive."""
+    class Entry:
+        def __init__(self, path):
+            self.path, self.name = path, os.path.basename(path)
+
+        def is_dir(self, **options):
+            return True
+
+        def stat(self, **options):
+            return stat(self.path)
+
+    def stat(path):
+        if path not in folders:
+            raise FileNotFoundError(path)
+        return SimpleNamespace(st_dev=folders[path], st_flags=0)
+
+    listed = []
+
+    def scandir(path):
+        listed.append(path)
+        inside = [Entry(p) for p in folders if p != path and os.path.dirname(p) == path]
+        return mock.MagicMock(__enter__=lambda _: iter(inside), __exit__=lambda *_: False)
+
+    fake = SimpleNamespace(path=os.path, sep=os.sep, stat=stat, scandir=scandir)
+    with mock.patch.object(scanner_module, "os", fake):
+        return Scanner()._walk(1, path), listed
 
 
 class ScannerTest(unittest.TestCase):
@@ -162,6 +195,80 @@ class ScannerTest(unittest.TestCase):
         before = snapshot()
         self.look()
         self.assertEqual(snapshot(), before)
+
+    def test_scan_opens_no_files(self):
+        self.write("a/b.txt", 5_000)
+        with mock.patch("builtins.open") as plain, mock.patch("io.open") as from_io, \
+                mock.patch("os.open") as low_level:
+            view = self.look()
+        self.assertEqual(view["files"], 1)
+        for opened in (plain, from_io, low_level):
+            opened.assert_not_called()
+
+    def test_folder_name_ending_in_a_space(self):
+        self.write("Foo /a.txt", 10)
+        self.write("Foo/other.txt", 10)
+        scanner = scan(f"{self.root}/Foo /")
+        again = scan(scanner.status()["path"])
+        self.assertEqual([item["name"] for item in again.tree.describe(0)["items"]], ["a.txt"])
+
+    def test_failed_scan_keeps_the_previous_result(self):
+        self.write("a.txt", 10)
+        scanner = scan(self.root)
+        before = scanner.tree
+        with mock.patch.object(Scanner, "_measure", side_effect=RuntimeError("broken")):
+            scanner.start(str(self.root))
+            scanner.wait(10)
+        status = scanner.status()
+        self.assertEqual(status["state"], "error")
+        self.assertIn("broken", status["error"])
+        self.assertIs(scanner.tree, before)
+
+    def test_status_is_never_done_without_the_new_tree(self):
+        class FinishesWhileRead(Scanner):
+            """The scan ends just after the tree has been read."""
+            finished = None
+
+            @property
+            def tree(self):
+                before, self.finished = self.finished, mock.Mock(scan_id=1, path="/x")
+                self._state = "done"
+                return before
+
+            @tree.setter
+            def tree(self, value):
+                pass
+
+        scanner = FinishesWhileRead()
+        scanner._state = "scanning"
+        first, second = scanner.status(), scanner.status()
+        self.assertEqual((first["state"], first["scan"]), ("scanning", None))
+        self.assertEqual((second["state"], second["scan"]), ("done", 1))
+
+    def test_scan_stays_on_its_own_drives(self):
+        tree, listed = walk_drives("/", {
+            "/": 1, "/Users": 2, "/System": 1, "/System/Volumes": 1, "/System/Volumes/Data": 2,
+            "/Volumes": 1, "/Volumes/USB": 3,
+        })
+        states = {folder.name: folder.state for folder in tree.folders}
+        self.assertEqual(states, {"/": READ, "Users": READ, "System": READ, "Volumes": READ, "USB": OTHER_DRIVE})
+        self.assertEqual(tree.other_drives, 1)
+        self.assertEqual(sorted(listed), ["/", "/System", "/Users", "/Volumes"])
+
+    def test_volumes_folder_crosses_drives(self):
+        tree, listed = walk_drives("/Volumes", {"/Volumes": 1, "/Volumes/USB": 3, "/Volumes/USB/in": 3})
+        self.assertEqual({folder.state for folder in tree.folders}, {READ})
+        self.assertEqual(tree.other_drives, 0)
+        self.assertIn("/Volumes/USB/in", listed)
+
+    def test_page_has_the_same_types(self):
+        script = (STATIC / "app.js").read_text()
+        listed = re.search(r"const TYPES = \[(.*?)\n\];", script, re.DOTALL).group(1)
+        self.assertEqual(tuple(re.findall(r'\["(\w+)",', listed)), TYPES)
+        style = (STATIC / "style.css").read_text()
+        for name in TYPES:
+            for rule in (f".t-{name} ", f"--{name}:", f"--{name}-2:"):
+                self.assertIn(rule, style)
 
     def test_file_type(self):
         for name, expected in {"A.JPG": "images", "x.tar.gz": "archives", "Makefile": "other",
