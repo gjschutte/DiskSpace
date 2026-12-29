@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from .filetypes import is_bundle
+from .filetypes import TYPES, file_type
 from .scanner import DENIED
 
 MB = 1_000_000
@@ -20,6 +20,9 @@ OLD_DOWNLOAD = 30 * DAY
 MOST_ITEMS = 100   # sent per group
 MOST_PLACES = 20   # sent per set of duplicates
 MOST_UNCHECKED = 10
+# Files people make or download. Program files and unknown types may be needed by
+# something installed, so they are never suggested on their own.
+JUDGED = {TYPES.index(name) for name in ("video", "images", "audio", "documents", "archives")}
 # Not every file of type "archives": virtual machine disks and writable disk
 # images can hold the only copy of someone's data.
 INSTALLERS = (".dmg", ".pkg", ".xip", ".iso", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar")
@@ -36,19 +39,21 @@ GROUPS = (
 FINDER = "Delete it in Finder."
 CACHE = ("Look inside first: a few apps also keep data here that they cannot make again. "
          "If it holds only temporary files, quit the app and delete the folder in Finder.")
+HISTORY = ("Do not delete the folder: it also holds Local History, which can be the only copy of earlier work. "
+           "In the editor, choose File, then Invalidate Caches, and leave the Local History option off.")
 
 # Path inside the home folder, group, name, advice, command. Commands are fixed
 # text: they must never contain a name found on the disk.
 KNOWN = (
-    ("Library/Caches/Homebrew", REBUILD, "Homebrew downloads", "Run this in Terminal.", "brew cleanup --prune=all"),
+    ("Library/Caches/Homebrew", REBUILD, "Homebrew downloads",
+     "Run this in Terminal. It also removes old versions of the packages you installed: "
+     "add --dry-run at the end to see first what would go.", "brew cleanup --prune=all"),
     ("Library/Caches/pip", REBUILD, "pip cache", "Run this in Terminal.", "python3 -m pip cache purge"),
     (".cache/uv", REBUILD, "uv cache", "Run this in Terminal.", "uv cache clean"),
     (".npm/_cacache", REBUILD, "npm cache", "Run this in Terminal.", "npm cache clean --force"),
     ("Library/Developer/Xcode/DerivedData", REBUILD, "Xcode build files",
      "Quit Xcode, then delete the folder in Finder.", None),
-    ("Library/Caches/JetBrains", TOOL, "JetBrains caches",
-     "Do not delete the folder: it also holds Local History, which can be the only copy of earlier work. "
-     "In the editor, choose File, then Invalidate Caches, and leave the Local History option off.", None),
+    ("Library/Caches/JetBrains", TOOL, "JetBrains caches", HISTORY, None),
     (".Trash", TOOL, "Trash", "Look through it, then empty the Trash in Finder. This cannot be undone.", None),
     ("Library/Application Support/MobileSync/Backup", TOOL, "iPhone and iPad backups",
      "Connect the device, select it in Finder and choose Manage Backups. A deleted backup cannot be brought back.", None),
@@ -66,17 +71,16 @@ KNOWN = (
 )
 CACHES = "Library/Caches"  # every folder directly inside is a suggestion of its own
 
-# Folders that Finder shows as one document, or that hold backups. Removing a
-# single file from inside one would damage it.
-SEALED = tuple(
-    "." + extension for extension in
-    "photoslibrary photolibrary migratedphotolibrary aplibrary imovielibrary theater tvlibrary musiclibrary "
-    "fcpbundle logicx band lrlibrary lrdata lrcat-data cocatalog sparsebundle utm pvm vmwarevm vmbundle "
-    "backupdb backup previous inprogress interrupted xcarchive xcodeproj pages numbers key rtfd dvdmedia".split()
-)
+# A folder with an extension may be one document in Finder, a library, an app or
+# a backup. Removing a single file from inside would damage it. No list of such
+# extensions is ever complete, so any extension counts; "v1.2" has none.
+DOCUMENT = re.compile(r"\.[^\W\d][\w-]*$")
 SEALED_NAMES = {"photo booth library", "iphoto library"}  # the same, but without an extension
-PACKAGES = {"node_modules", "site-packages", "venv"}  # single files in here belong to installed packages
-SYSTEM_NAMES = {"library", "system", "applications", "private", "usr", "opt", "bin", "sbin"}  # at the top of a drive
+# Single files in here belong to installed packages.
+PACKAGES = {"node_modules", "site-packages", "venv", "appdata", "miniconda3", "anaconda3", "miniforge3", "mambaforge"}
+SYSTEM_NAMES = {"library", "system", "applications", "private", "usr", "opt", "bin", "sbin", "windows", "program files",
+                "program files (x86)", "programdata", "recovery", "$recycle.bin",
+                "system volume information"}  # at the top of a drive
 
 # What browsers and Finder (in English or Dutch) add to the name of a copy. A bare
 # number is left alone: "Part 1" and "Part 2" are usually different files.
@@ -95,10 +99,12 @@ def suggest(tree, home=None, now=None):
     unchecked = []
 
     known = {}
+    unread = set()
     for path, group, name, advice, command in KNOWN:
         folder, exact = _locate(tree, os.path.join(home, path))
         if folder and folder.state == DENIED:
             unchecked.append(name)
+            unread.add(folder.id)
         elif exact:
             known[folder.id] = (group, name, advice, command)
     caches, exact = _locate(tree, os.path.join(home, CACHES))
@@ -106,7 +112,9 @@ def suggest(tree, home=None, now=None):
         unchecked.append("App caches")
     elif exact:
         for child in caches.folders:
-            known.setdefault(child.id, (REBUILD, child.name, CACHE, None))
+            if child.id not in unread:
+                for folder_id, rule in _cache_rules(child):
+                    known.setdefault(folder_id, rule)
 
     above = os.path.dirname(_plain(tree.path))
     starts = {}
@@ -120,29 +128,38 @@ def suggest(tree, home=None, now=None):
         starts[folder.id] = HOME_TOP
 
     copies = {}
-    denied = []
+    denied, partly = [], []  # names of personal folders, and of suggestions, that could not be read
+    claims = {}
     areas = bytearray(len(tree.folders))
     for folder in tree.folders:  # parents first, so a claim reaches everything below
         parent = areas[folder.parent.id] if folder.parent else _area_of(above, _plain(home))
         if parent == CLAIMED:
             areas[folder.id] = CLAIMED
+            if folder.state == DENIED:
+                partly.append(f"part of {_claimed_by(folder, claims)}")
             continue
         rule = known.get(folder.id) or (_project_rule(folder) if parent in PERSONAL else None)
         if rule:
+            group, name, advice, command = rule
             areas[folder.id] = CLAIMED
+            claims[folder.id] = name
+            if folder.state == DENIED:
+                partly.append(name)
             if folder.size >= MIN_SIZE:
-                group, name, advice, command = rule
                 found[group].append((folder.size, name, None, advice, command, [(folder, None)]))
             continue
         area = starts.get(folder.id) or _step(parent, folder.name)
         if folder.name.lower() == "library" and parent in (HOME, DOWNLOADS, DRIVE):
             area = OUTSIDE if _is_mac_library(folder) else parent
+        if any(child.name == "conda-meta" for child in folder.folders):
+            area = OUTSIDE  # an installed conda environment
         areas[folder.id] = area
         if area in PERSONAL:
             if folder.state == DENIED:
                 denied.append(folder.name)
             _look_at_files(folder, area, now, found[LOOK], copies)
 
+    denied += dict.fromkeys(partly)  # each name once
     unchecked += denied[:MOST_UNCHECKED]
     if len(denied) > MOST_UNCHECKED:
         unchecked.append(f"{len(denied) - MOST_UNCHECKED} more")
@@ -158,6 +175,23 @@ def suggest(tree, home=None, now=None):
         "scan": tree.scan_id, "unchecked": unchecked,
         "groups": [_group(tree, *words, items) for words, items in zip(GROUPS, found) if items],
     }
+
+
+def _cache_rules(folder):
+    """The suggestions for one folder in ~/Library/Caches, as (folder id, rule)."""
+    if folder.name == "Google" and any(child.name.startswith("AndroidStudio") for child in folder.folders):
+        return [
+            (child.id, (TOOL, child.name, HISTORY, None) if child.name.startswith("AndroidStudio")
+             else (REBUILD, f"{child.name} in Google", CACHE, None))
+            for child in folder.folders
+        ]
+    return [(folder.id, (REBUILD, folder.name, CACHE, None))]
+
+
+def _claimed_by(folder, claims):
+    while folder.id not in claims:
+        folder = folder.parent
+    return claims[folder.id]
 
 
 def _plain(path):
@@ -200,7 +234,7 @@ def _area_of(path, home):
 def _step(area, name):
     """The area of a folder called `name` inside a folder in `area`."""
     name = name.lower()
-    if area == OUTSIDE or name.startswith(".") or is_bundle(name) or name.endswith(SEALED):
+    if area == OUTSIDE or name.startswith(".") or DOCUMENT.search(name):
         return OUTSIDE
     if name in SEALED_NAMES or name in PACKAGES:
         return OUTSIDE
@@ -238,7 +272,8 @@ def _look_at_files(folder, area, now, found, copies):
     numbers = folder.numbers
     for index, name in enumerate(folder.names):
         size = numbers[index * 3]
-        if size < MIN_SIZE:  # also skips further hard links, which are -1
+        # The size check also skips further hard links, which are -1.
+        if size < MIN_SIZE or file_type(name) not in JUDGED:
             continue
         length, modified = numbers[index * 3 + 1], numbers[index * 3 + 2]
         copies.setdefault((COPY_ENDING.sub("", name), length), []).append((size, folder, name))

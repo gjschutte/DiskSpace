@@ -71,6 +71,8 @@ class SuggestTest(unittest.TestCase):
     def test_only_personal_files_are_judged(self):
         for place in (f"{HOME}/Library/x", f"{HOME}/.vscode/extensions/x", f"{HOME}/Tool.app/x",
                       f"{HOME}/Pictures/Photos Library.photoslibrary/originals", f"{HOME}/Film.fcpbundle/x",
+                      f"{HOME}/Work.dtBase2/Files", f"{HOME}/Book.scriv", f"{HOME}/miniconda3/pkgs",
+                      "/Volumes/PC/Windows/x", "/Volumes/PC/Program Files/x", "/Volumes/PC/Users/me/AppData/x",
                       "/opt/x", "/Users/other/x", "/Volumes/Disk/Library/x", "/Volumes/Disk/private/x",
                       f"{HOME}/Pictures/Photo Booth Library/Pictures", "/Volumes/Disk/2026-01-01.backup/x"):
             with self.subTest(place=place):
@@ -102,7 +104,7 @@ class SuggestTest(unittest.TestCase):
         for first, second, same in (
             ("a.dmg", "a (1).dmg", True), ("a (1).dmg", "a (2).dmg", True), ("a.mov", "a copy.mov", True),
             ("a.mov", "a copy 2.mov", True), ("a.mov", "a kopie.mov", True), ("a.tar.gz", "a (1).tar.gz", True),
-            ("a.tar.gz", "a.tar (1).gz", True), ("a", "a copy", True),
+            ("a.tar.gz", "a.tar (1).gz", True), ("a", "a copy", False),
             ("Part 1.mov", "Part 2.mov", False), ("a (2019).mov", "a (2020).mov", False),
             ("a.mov", "a copyright.mov", False), ("a.mov", "a (1).mp4", False),
         ):
@@ -130,6 +132,35 @@ class SuggestTest(unittest.TestCase):
         self.look(denied=[f"{HOME}/.Trash", f"{HOME}/Library/Caches"])
         self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "pip cache", "JetBrains caches", "Trash", "App caches"])
 
+    def test_only_files_people_make_are_judged(self):
+        for name in ("lib.dylib", "a.msi", "data.unknown", "model", "x.o"):
+            with self.subTest(name=name):
+                self.assertEqual(self.look((f"{HOME}/a/{name}", 200, 900), (f"{HOME}/b/{name}", 200, 900)), [[], [], [], []])
+
+    def test_conda_environments_are_left_alone(self):
+        old = (f"{HOME}/tools/env/share/old.zip", 200, 900)
+        self.assertEqual(self.look(old)[LOOK], [("old.zip", 200)])
+        self.assertEqual(self.look(old, (f"{HOME}/tools/env/conda-meta/history", 0, 0))[LOOK], [])
+
+    def test_folder_with_a_version_number_is_not_a_document(self):
+        self.assertEqual(self.look((f"{HOME}/films v1.2/old.mov", 200, 900))[LOOK], [("old.mov", 200)])
+
+    def test_android_studio_is_kept_apart_from_other_google_caches(self):
+        google = f"{HOME}/Library/Caches/Google"
+        chrome = (f"{google}/Chrome/x", 30, 0)
+        self.assertEqual(self.look(chrome)[REBUILD], [("Google", 30)])
+        found = self.look(chrome, (f"{google}/AndroidStudio2025.1/LocalHistory/x", 50, 0))
+        self.assertEqual((found[REBUILD], found[TOOL]), ([("Chrome in Google", 30)], [("AndroidStudio2025.1", 50)]))
+
+    def test_homebrew_advice_mentions_old_versions(self):
+        self.look((f"{HOME}/Library/Caches/Homebrew/a", 50, 0))
+        self.assertIn("old versions", self.answer["groups"][0]["items"][0]["advice"])
+
+    def test_unreadable_parts_of_a_suggestion_are_named(self):
+        caches = f"{HOME}/Library/Caches"
+        self.look(denied=[f"{HOME}/.Trash/a", f"{HOME}/.Trash/b/c", f"{caches}/com.apple.Safari", f"{caches}/Homebrew"])
+        self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "part of Trash", "com.apple.Safari"])
+
     def test_unreadable_personal_folders_are_named(self):
         self.look(denied=[f"{HOME}/Downloads", f"{HOME}/Documents", f"{HOME}/.hidden", f"{HOME}/Library/Mail"])
         self.assertEqual(self.answer["unchecked"], ["Downloads", "Documents"])
@@ -150,7 +181,7 @@ class SuggestTest(unittest.TestCase):
         for path in ("node_modules", "node_modules/a", "venv/lib", "env/lib/site-packages"):
             with self.subTest(path=path):
                 path = f"{HOME}/app/{path}"
-                files = [(f"{path}/{name}/big.node", 200, 900) for name in "ab"]
+                files = [(f"{path}/{name}/big.zip", 200, 900) for name in "ab"]
                 self.assertEqual(self.look(*files, path=path), [[], [], [], []])
 
     def test_paths_typed_in_another_way(self):
