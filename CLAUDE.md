@@ -28,6 +28,7 @@ The tests cover only the Python side; check changes to `diskspace/static/` in a 
 1. `POST /api/scan` starts `Scanner`'s single background thread. The page polls `/api/status` every 200 ms.
 2. The scan builds a `Tree` in memory. `Scanner.tree` is replaced only when a scan finishes, so a cancelled or failed scan leaves the previous result in place.
 3. The page fetches one folder at a time with `/api/folder?scan=<scan id>&id=<folder id>`, answered by `Tree.describe()`. An old scan id gives a 404.
+4. `/api/suggestions?scan=<scan id>` returns advice for the whole scan. `suggest()` in `suggestions.py` works it out from the finished `Tree` on the first request, and the result is kept in `Tree.suggestions`.
 
 Details that span files or are easy to break:
 
@@ -39,4 +40,5 @@ Details that span files or are easy to break:
 - **Drives:** a scan stays on its starting drive and the Mac's data volume. `/System/Volumes` is skipped because it shows the same files again; `/Volumes` is the one path that crosses drives.
 - **Folder states** (`ok`, `denied`, `cloud`, `drive`) are defined in `scanner.py` and explained to the user by `STATES` in `app.js`.
 - `describe()` returns items biggest first, and both the treemap layout and the "Ten biggest" list rely on that.
+- **Suggestions must stay safe advice.** `suggest()` never touches the disk, and its commands are fixed text that never contains a file name. Name, size and age rules apply only to `PERSONAL` areas: not `~/Library`, hidden folders, bundles or `SEALED` packages such as a Photos library. A matched folder claims everything below it, which relies on parents coming first.
 - Browser history entries hold `{scan, folder}`. After a rescan, folder ids change, so `follow(names)` finds its way back by folder name.

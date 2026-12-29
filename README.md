@@ -25,6 +25,7 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 - The stronger a block's colour, the bigger the item is compared with the others
   in the same folder.
 - Items too small for a block are listed under "smaller items".
+- **Suggestions** lists what you could remove from everything in the scan.
 - Results are a snapshot. Use **Rescan** after something changes.
 
 ## What the sizes mean
@@ -38,6 +39,27 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 - Other drives are not included unless you pick them directly.
 - macOS lets copies of a file share space, and keeps snapshots that belong to no
   folder. Totals can therefore differ from those in Finder or System Settings.
+
+## Suggestions
+
+Suggestions are advice: DiskSpace removes nothing itself. Click a location to
+see it in the map. There are four groups:
+
+- **Can be rebuilt**: app caches, package caches, Xcode build files, and
+  `node_modules`, `.venv` and Rust `target` folders in your projects.
+- **Clean up with their own tool**: the Trash, iPhone and iPad backups, iOS
+  simulators, Xcode archives and device support, and Docker data.
+- **Worth a look**: installers and archives in Downloads older than 30 days, and
+  files of 100 MB or more that were not modified for a year.
+- **Possible duplicates**: files with the same length and the same name, apart
+  from endings such as "(1)" or "copy". DiskSpace does not open files, so
+  compare them yourself before deleting one.
+
+Finds under 10 MB are left out. Large files and duplicates are looked for only
+in your home folder and on drives you scan, and never in `~/Library`, hidden
+folders, apps, or packages such as a Photos library. Less space may come free
+than shown, because files can share space on disk. A file can be in both of the
+last two groups, so do not add the groups up.
 
 ## Folders that cannot be read
 

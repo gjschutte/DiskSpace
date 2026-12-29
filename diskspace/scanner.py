@@ -55,6 +55,7 @@ class Tree:
         self.unreadable = 0
         self.in_cloud = 0
         self.other_drives = 0
+        self.suggestions = None  # worked out when first asked for
 
     def add(self, name, parent=None):
         inherited = parent.in_bundle if parent else any(map(is_bundle, self.path.split(os.sep)))
@@ -72,6 +73,17 @@ class Tree:
                 parent.files += folder.files
                 for index, size in enumerate(folder.mix):
                     parent.mix[index] += size
+
+    def trail(self, folder):
+        """The folders from the top of the scan down to this one."""
+        steps = []
+        while folder:
+            steps.append(folder)
+            folder = folder.parent
+        return steps[::-1]
+
+    def path_of(self, folder):
+        return os.path.join(self.path, *(step.name for step in self.trail(folder)[1:]))
 
     def describe(self, folder_id):
         """Everything directly inside one folder, biggest first."""
@@ -93,15 +105,10 @@ class Tree:
             })
         items.sort(key=lambda item: (-item["size"], item["name"].lower()))
 
-        trail = []
-        step = folder
-        while step:
-            trail.append({"folder": step.id, "name": step.name})
-            step = step.parent
-        trail.reverse()
         return {
-            "scan": self.scan_id, "folder": folder.id, "trail": trail, "state": folder.state,
-            "path": os.path.join(self.path, *(step["name"] for step in trail[1:])),
+            "scan": self.scan_id, "folder": folder.id, "state": folder.state,
+            "trail": [{"folder": step.id, "name": step.name} for step in self.trail(folder)],
+            "path": self.path_of(folder),
             "size": folder.size, "files": folder.files, "mix": folder.mix, "items": items,
             "finished": self.finished, "unreadable": self.unreadable,
             "inCloud": self.in_cloud, "otherDrives": self.other_drives,
