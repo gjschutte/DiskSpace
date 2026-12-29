@@ -260,7 +260,7 @@ def suggest(tree, home=None, now=None):
                 sum(sizes) - max(sizes), _duplicate(name, len(places), on_drive), None,
                 [(folder, file) for _, folder, file in places],
             ))
-    groups = [_group(tree, home, areas, *words, items) for words, items in zip(GROUPS, found) if items]
+    groups = [_group(tree, home, areas, copies, *words, items) for words, items in zip(GROUPS, found) if items]
     places = [place for group in groups for item in group["items"] for place in item["places"]]
     for number, place in enumerate(places):
         place["id"] = number  # what the page sends back, so that it never has to send a path
@@ -469,32 +469,42 @@ def _duplicate(name, count, on_drive):
          + (" Files on other drives have no such button: move those in Finder." if on_drive else ""), EMPTY))
 
 
-def _group(tree, home, areas, title, about, closed, found):
+def _group(tree, home, areas, copies, title, about, closed, found):
     found.sort(key=lambda item: (-item[0], item[1].name.lower()))
     items = []
     for size, advice, modified, places in found[:MOST_ITEMS]:
         items.append({
             "name": advice.name, "size": size, "modified": modified, "safety": advice.safety, "what": advice.what,
             "after": advice.after, "steps": advice.steps, "command": advice.command,
-            "places": [_place(tree, home, areas, advice, *place) for place in places[:MOST_PLACES]],
+            "places": [_place(tree, home, areas, copies, advice, *place) for place in places[:MOST_PLACES]],
             "morePlaces": max(len(places) - MOST_PLACES, 0),
         })
     return {"title": title, "about": about, "closed": closed, "count": len(found),
             "size": sum(item[0] for item in found), "items": items}
 
 
-def _place(tree, home, areas, advice, folder, file):
-    path = os.path.join(tree.path_of(folder), file or "").rstrip("/")
+def _place(tree, home, areas, copies, advice, folder, file):
+    facts = _facts(tree, folder, file)
+    others = []
+    if file:
+        if advice.group != DUPLICATE:  # a set of duplicates lists its copies itself
+            same = copies[COPY_ENDING.sub("", file), facts["length"]]
+            others = [place for _, *place in same if place != [folder, file]][:MOST_PLACES]
+        trash = areas[folder.id] not in DRIVES
+    else:
+        trash = advice.group == TEMPORARY and not advice.name.startswith(MAC_PART) and folder.state != DENIED
+    return {**facts, "folder": folder.id, "where": _where(facts["path"], home), "trash": trash, "moved": False,
+            "copies": [_facts(tree, *place) for place in others]}
+
+
+def _facts(tree, folder, file):
+    """What actions.py needs to check that a file is still the same."""
     length = modified = None
     if file:
         index = folder.names.index(file) * 3
         length, modified = folder.numbers[index + 1:index + 3]
-        trash = areas[folder.id] not in DRIVES
-    else:
-        trash = advice.group == TEMPORARY and not advice.name.startswith(MAC_PART) and folder.state != DENIED
-    # The length and date let actions.py check that the file is still the same.
-    return {"folder": folder.id, "path": path, "where": _where(path, home), "length": length, "modified": modified,
-            "trash": trash, "moved": False}
+    path = os.path.join(tree.path_of(folder), file or "").rstrip("/")
+    return {"path": path, "length": length, "modified": modified}
 
 
 def _where(path, home):

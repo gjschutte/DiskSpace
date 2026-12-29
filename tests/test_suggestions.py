@@ -303,6 +303,13 @@ class SuggestTest(unittest.TestCase):
                 button = any("Move to Trash" in step for step in item["steps"])
                 self.assertEqual(button, any(place["trash"] for place in item["places"]), item["name"])
 
+    def test_single_files_know_their_copies(self):
+        self.look((f"{HOME}/old.mov", 200, 900), (f"{HOME}/a/old (1).mov", 200, 3), (f"{HOME}/other.mov", 200, 900))
+        items = {item["name"]: item["places"] for item in self.answer["groups"][0]["items"]}
+        self.assertEqual([copy["path"] for copy in items["old.mov"][0]["copies"]], [f"{HOME}/a/old (1).mov"])
+        self.assertEqual(items["other.mov"][0]["copies"], [])
+        self.assertEqual([place["copies"] for place in self.answer["groups"][1]["items"][0]["places"]], [[], []])
+
     def test_locations_are_readable(self):
         for path, where in (
             (HOME, ["films", "old.mov"]), ("/users/ME", ["films", "old.mov"]),

@@ -21,6 +21,10 @@ class ActionError(Exception):
     pass
 
 
+class LastCopy(ActionError):
+    """The user has to confirm once more."""
+
+
 def show_in_finder(path):
     if not os.path.lexists(path):
         raise ActionError("It is no longer there. Rescan to update the suggestions.")
@@ -28,8 +32,12 @@ def show_in_finder(path):
         raise ActionError("Finder could not show it.")
 
 
-def move_to_trash(item, place, home=None):
-    """Move one place of a suggestion to the Trash, if it is still what the scan found."""
+def move_to_trash(item, place, home=None, last_copy=False):
+    """Move one place of a suggestion to the Trash, if it is still what the scan found.
+
+    `last_copy` means that the user agreed to move the last copy of a file. It
+    does not count in a set of duplicates: there, one copy always stays.
+    """
     if not place["trash"]:
         raise ActionError("DiskSpace does not move this item. Use the steps above.")
     path = place["path"]
@@ -37,20 +45,34 @@ def move_to_trash(item, place, home=None):
     if not _is_unchanged(place):
         raise ActionError("It was changed or removed after the scan, so DiskSpace left it alone. Rescan and look again.")
     try:
-        same_drive = os.lstat(path).st_dev == os.lstat(home).st_dev
+        before = os.lstat(path)
+        same_drive = before.st_dev == os.lstat(home).st_dev
     except OSError:
         same_drive = False
     # A link on the way there could lead to something else than the scan saw.
     if not same_drive or os.path.realpath(os.path.dirname(path)) != os.path.dirname(path):
         raise ActionError("DiskSpace moves only items in your home folder. Use Finder for this one.")
-    others = [other for other in item["places"] if other is not place]
+    is_set = len(item["places"]) > 1
+    others = [other for other in item["places"] if other is not place] if is_set else place["copies"]
     if others and not any(map(_is_unchanged, others)):
-        raise ActionError("This is the last copy that DiskSpace can find, so it stays where it is.")
-    if not _run("/usr/bin/osascript", "-l", "JavaScript", "-e", TRASH_SCRIPT, path) or os.path.lexists(path):
+        if is_set:
+            raise ActionError("This is the last copy that DiskSpace can find, so it stays where it is.")
+        if not last_copy:
+            raise LastCopy("This is the last copy that DiskSpace can find. The other copies were moved or changed.")
+    if not _run("/usr/bin/osascript", "-l", "JavaScript", "-e", TRASH_SCRIPT, path) or _is_still_there(path, before):
         raise ActionError("macOS did not allow this. You can still do it yourself in Finder.")
 
 
+def _is_still_there(path, before):
+    """An app can make its folder again at once, so a folder at the path is not enough."""
+    try:
+        return os.path.samestat(os.lstat(path), before)
+    except OSError:
+        return False
+
+
 def _is_unchanged(place):
+    """For a folder this says only that it is there: apps change their folders all the time."""
     try:
         now = os.lstat(place["path"])
     except OSError:

@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .actions import ActionError, move_to_trash, show_in_finder
+from .actions import ActionError, LastCopy, move_to_trash, show_in_finder
 from .scanner import ScanError, Scanner
 from .suggestions import find_place, mark_moved, suggest
 
@@ -144,18 +144,20 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, "That suggestion is not in the latest scan.")
             return
         try:
-            action(tree, *found)
+            action(tree, *found, body)
+        except LastCopy as error:
+            self._json(409, {"error": str(error), "lastCopy": True})
         except ActionError as error:
             self._error(409, str(error))
         else:
             self._json(200, {})
 
-    def _show(self, tree, item, place):
+    def _show(self, tree, item, place, body):
         show_in_finder(place["path"])
 
-    def _trash(self, tree, item, place):
+    def _trash(self, tree, item, place, body):
         with self.server.trash:
-            move_to_trash(item, place)
+            move_to_trash(item, place, last_copy=body.get("lastCopy") is True)
             mark_moved(tree.suggestions, place["path"])
 
     def _body(self):

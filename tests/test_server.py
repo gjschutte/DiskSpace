@@ -98,6 +98,17 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": pair[str(copy)]})[0], 409)
             self.assertTrue(copy.exists())
 
+            # The same file in another group: only after a second yes.
+            old.write_bytes(copy.read_bytes())
+            os.utime(old, (1_000_000_000, 1_000_000_000))
+            os.remove(copy)
+            code, body = self.ask("POST", "/api/trash", {"scan": scan, "place": single["id"]})
+            self.assertEqual((code, json.loads(body)["lastCopy"]), (409, True))
+            self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": single["id"], "lastCopy": "yes"})[0], 409)
+            self.assertTrue(old.exists())
+            self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": single["id"], "lastCopy": True})[0], 200)
+            self.assertFalse(old.exists())
+
     def test_token_is_required(self):
         for method, path in (("GET", "/api/status"), ("GET", "/api/folder?scan=1&id=0"),
                              ("GET", "/api/suggestions?scan=1"),

@@ -48,7 +48,7 @@ async function ask(path, body) {
     throw new Error("DiskSpace is no longer running. Start it again from the terminal.");
   }
   const answer = await response.json();
-  if (!response.ok) throw new Error(answer.error);
+  if (!response.ok) throw Object.assign(new Error(answer.error), { lastCopy: answer.lastCopy });
   return answer;
 }
 
@@ -418,7 +418,7 @@ function placeOf(place, scan) {
   const message = make("p", "", "");
   message.setAttribute("role", "status");
   const say = (words) => { message.textContent = words; };
-  const act = (what) => ask(`/api/${what}`, { scan, place: place.id });
+  const act = (what, extra) => ask(`/api/${what}`, { scan, place: place.id, ...extra });
 
   const finder = button("Show in Finder", async () => {
     say("");
@@ -435,7 +435,7 @@ function placeOf(place, scan) {
   };
   const normal = [finder, inMap];
   if (place.trash) {
-    const trash = button("Move to Trash…", () => {
+    const confirmMove = (question, extra) => {
       const cancel = button("Cancel", () => {
         buttons.replaceChildren(...normal);
         say("");
@@ -445,19 +445,22 @@ function placeOf(place, scan) {
         confirm.disabled = cancel.disabled = true;
         say("Moving…");
         try {
-          await act("trash");
+          await act("trash", extra);
           place.moved = true;
           done();
         } catch (error) {
+          if (error.lastCopy) return confirmMove(`${error.message} Move it to the Trash anyway?`, { lastCopy: true });
           buttons.replaceChildren(...normal);
           say(error.message);
           trash.focus();
         }
       });
       buttons.replaceChildren(confirm, cancel);
-      say(`Move “${place.where.at(-1)}” to the Trash?${place.length === null ? " Quit the app first." : ""}`);
+      say(question);
       cancel.focus();
-    });
+    };
+    const trash = button("Move to Trash…", () =>
+      confirmMove(`Move “${place.where.at(-1)}” to the Trash?${place.length === null ? " Quit the app first." : ""}`));
     normal.push(trash);
     buttons.append(trash);
   }

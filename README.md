@@ -50,8 +50,12 @@ that, and where it is. **Show in Finder** opens Finder with the item selected.
 empties the Trash, so you can still take things out again. The button appears for
 files in your home folder and for temporary files from apps. It is not there for
 files on other drives, parts of macOS, device backups and everything for software
-developers: those have only written steps. DiskSpace refuses to move an item that
-changed after the scan, or the last copy it can find of a possible duplicate.
+developers: those have only written steps.
+
+DiskSpace refuses to move a file that changed after the scan. Apps change their
+folders all the time, so for those it checks only that the folder is still there:
+look inside first. Under "Files you may have twice", the last copy it can find
+always stays. In the other groups it asks you a second time before moving that.
 
 Each suggestion has a label:
 

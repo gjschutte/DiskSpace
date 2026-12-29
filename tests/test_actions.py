@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from diskspace import actions
-from diskspace.actions import ActionError, move_to_trash, show_in_finder
+from diskspace.actions import ActionError, LastCopy, move_to_trash, show_in_finder
 
 
 class ActionsTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class ActionsTest(unittest.TestCase):
         path.parent.mkdir(exist_ok=True)
         path.write_text("hello")
         info = path.stat()
-        return {"path": str(path), "length": info.st_size, "modified": int(info.st_mtime), "trash": True, **changes}
+        return {"path": str(path), "length": info.st_size, "modified": int(info.st_mtime), "trash": True, "copies": [], **changes}
 
     def move(self, place, *others):
         move_to_trash({"places": [place, *others]}, place, str(self.home))
@@ -43,7 +43,7 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual((self.home / "trashed").read_text(), "hello")
         (self.home / "trashed").unlink()
         (self.home / "cache").mkdir()
-        self.move({"path": str(self.home / "cache"), "length": None, "modified": None, "trash": True})
+        self.move({"path": str(self.home / "cache"), "length": None, "modified": None, "trash": True, "copies": []})
         self.assertTrue((self.home / "trashed").is_dir())
 
     def test_the_path_is_an_argument_and_not_part_of_the_script(self):
@@ -86,6 +86,40 @@ class ActionsTest(unittest.TestCase):
         self.move(first, second)
         self.run.reset_mock()
         self.refused(second, first)
+
+    def test_the_last_copy_elsewhere_needs_another_yes(self):
+        copy = self.place("b.mov")
+        place = self.place("a.mov", copies=[copy])
+        os.remove(copy["path"])
+        with self.assertRaises(LastCopy):
+            self.move(place)
+        self.run.assert_not_called()
+        move_to_trash({"places": [place]}, place, str(self.home), last_copy=True)
+        self.run.assert_called_once()
+        self.run.reset_mock()
+        place = self.place("a.mov", copies=[self.place("b.mov")])
+        self.move(place)  # the other copy is there, so no question
+        self.run.assert_called_once()
+
+    def test_a_set_of_duplicates_keeps_one_even_after_a_yes(self):
+        first, second = self.place("a.mov"), self.place("b.mov")
+        os.remove(second["path"])
+        with self.assertRaises(ActionError):
+            move_to_trash({"places": [first, second]}, first, str(self.home), last_copy=True)
+        self.run.assert_not_called()
+
+    def test_a_folder_that_an_app_makes_again_counts_as_moved(self):
+        path = self.home / "cache"
+        path.mkdir()
+
+        def run(*command):
+            os.rename(path, self.home / "trashed")
+            path.mkdir()
+            return True
+
+        self.run.side_effect = run
+        self.move({"path": str(path), "length": None, "modified": None, "trash": True, "copies": []})
+        self.assertTrue((self.home / "trashed").is_dir())
 
     def test_reports_when_macos_refuses(self):
         for answer in (False, True):  # an error, or success while the file is still there
