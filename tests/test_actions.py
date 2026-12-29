@@ -101,6 +101,19 @@ class ActionsTest(unittest.TestCase):
         self.move(place)  # the other copy is there, so no question
         self.run.assert_called_once()
 
+    def test_the_same_file_in_another_way_is_not_a_copy(self):
+        first, second = self.place("a/film.mov"), self.place("b/film.mov")
+        os.remove(second["path"])
+        os.link(first["path"], second["path"])
+        self.refused(first, second)
+        os.remove(second["path"])
+        (self.home / "b").rmdir()
+        os.symlink(self.home / "a", self.home / "b")
+        self.refused(first, second)
+        with self.assertRaises(LastCopy):
+            self.move({**first, "copies": [second]})
+        self.run.assert_not_called()
+
     def test_a_set_of_duplicates_keeps_one_even_after_a_yes(self):
         first, second = self.place("a.mov"), self.place("b.mov")
         os.remove(second["path"])
@@ -134,6 +147,16 @@ class ActionsTest(unittest.TestCase):
         self.run.assert_called_once_with("/usr/bin/open", "-R", place["path"])
         with self.assertRaises(ActionError):
             show_in_finder(str(self.home / "gone"))
+
+    def test_a_hidden_folder_is_opened(self):
+        inside = self.home / ".cache" / "uv"
+        inside.mkdir(parents=True)
+        show_in_finder(str(inside))
+        self.run.assert_called_once_with("/usr/bin/open", str(inside))
+        self.run.reset_mock()
+        path = self.place(".film.mov")["path"]
+        show_in_finder(path)  # opening a file would start an app
+        self.run.assert_called_once_with("/usr/bin/open", "-R", path)
 
 
 if __name__ == "__main__":

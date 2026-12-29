@@ -56,6 +56,8 @@ LOOK_INSIDE = (*GO, "Open the folder. If you see anything you made yourself or w
 INSIDE = (*LOOK_INSIDE, "Otherwise, move everything inside it to the Trash in Finder.", EMPTY)
 APP_FOLDER = ("Quit the app if it is open.", *LOOK_INSIDE, "Otherwise, click “Move to Trash”.", EMPTY)
 FOLDER = ("Move this folder to the Trash in Finder.", EMPTY)
+OPENED = ("Click “Show in Finder” below. Finder hides this folder, so it opens the folder itself.",
+          "Move everything inside it to the Trash.", EMPTY)
 RUN = "Run this in Terminal:"
 HISTORY = {
     "safety": CHECK,
@@ -421,7 +423,8 @@ def _project_rule(folder):
     if folder.name in (".venv", "venv") and "pyvenv.cfg" in folder.names:
         return Advice(DEVELOPER, _in_project(folder), CHECK, "A Python environment with the packages of a project.",
                       "You have to make the environment and install its packages again.",
-                      ("Check that the project lists its packages, so you can install them again.", *FOLDER))
+                      ("Check that the project lists its packages, so you can install them again.",
+                       *(OPENED if folder.name.startswith(".") else FOLDER)))
     if folder.name == "target" and "CACHEDIR.TAG" in folder.names:
         return Advice(DEVELOPER, _in_project(folder), SAFE, "Files made while building a project.",
                       "The next build makes it again, and takes longer.", FOLDER)

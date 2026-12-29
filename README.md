@@ -44,7 +44,8 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 ## Suggestions
 
 Click a suggestion to see what it is, what happens if you remove it, how to do
-that, and where it is. **Show in Finder** opens Finder with the item selected.
+that, and where it is. **Show in Finder** opens Finder with the item selected, or
+opens the folder itself if Finder hides it.
 
 **Move to Trash** asks you to confirm, and then moves the item. DiskSpace never
 empties the Trash, so you can still take things out again. The button appears for

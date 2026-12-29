@@ -28,7 +28,9 @@ class LastCopy(ActionError):
 def show_in_finder(path):
     if not os.path.lexists(path):
         raise ActionError("It is no longer there. Rescan to update the suggestions.")
-    if not _run("/usr/bin/open", "-R", path):
+    # Finder hides names that start with a dot, so selecting one shows nothing: open it instead.
+    hidden = any(name.startswith(".") for name in path.split(os.sep))
+    if not _run("/usr/bin/open", *(() if hidden and os.path.isdir(path) else ("-R",)), path):
         raise ActionError("Finder could not show it.")
 
 
@@ -49,18 +51,32 @@ def move_to_trash(item, place, home=None, last_copy=False):
         same_drive = before.st_dev == os.lstat(home).st_dev
     except OSError:
         same_drive = False
-    # A link on the way there could lead to something else than the scan saw.
-    if not same_drive or os.path.realpath(os.path.dirname(path)) != os.path.dirname(path):
+    if not same_drive or _is_behind_link(path):
         raise ActionError("DiskSpace moves only items in your home folder. Use Finder for this one.")
     is_set = len(item["places"]) > 1
     others = [other for other in item["places"] if other is not place] if is_set else place["copies"]
-    if others and not any(map(_is_unchanged, others)):
+    if others and not any(_is_copy(other, before) for other in others):
         if is_set:
             raise ActionError("This is the last copy that DiskSpace can find, so it stays where it is.")
         if not last_copy:
             raise LastCopy("This is the last copy that DiskSpace can find. The other copies were moved or changed.")
     if not _run("/usr/bin/osascript", "-l", "JavaScript", "-e", TRASH_SCRIPT, path) or _is_still_there(path, before):
         raise ActionError("macOS did not allow this. You can still do it yourself in Finder.")
+
+
+def _is_behind_link(path):
+    """A link on the way there could lead to something else than the scan saw."""
+    return os.path.realpath(os.path.dirname(path)) != os.path.dirname(path)
+
+
+def _is_copy(place, original):
+    """Whether this is still a file of its own, and not the original in another way."""
+    if not _is_unchanged(place) or _is_behind_link(place["path"]):
+        return False
+    try:
+        return not os.path.samestat(os.lstat(place["path"]), original)
+    except OSError:
+        return False
 
 
 def _is_still_there(path, before):
