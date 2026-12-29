@@ -13,6 +13,10 @@ from .filetypes import APPS, OTHER, TYPES, file_type, is_bundle
 
 SF_DATALESS = 0x40000000  # macOS: contents live in iCloud and are not on this disk
 
+# Found at the top of a conda environment, a build or cache folder, and a Python
+# environment: everything below belongs to a tool.
+TOOL_MARKERS = ("conda-meta", "CACHEDIR.TAG", "pyvenv.cfg")
+
 # Why a folder's contents are missing from the results.
 READ, DENIED, IN_CLOUD, OTHER_DRIVE = "ok", "denied", "cloud", "drive"
 
@@ -44,6 +48,19 @@ class Folder:
         return APPS if self.in_bundle else file_type(name)
 
 
+def _is_inside_tool(path):
+    """Whether a folder above this one has one of TOOL_MARKERS. Looks, but opens nothing."""
+    while (above := os.path.dirname(path)) != path:
+        for marker in TOOL_MARKERS:
+            try:
+                os.stat(os.path.join(above, marker))
+                return True
+            except OSError:
+                pass
+        path = above
+    return False
+
+
 class Tree:
     """The finished result of one scan."""
 
@@ -55,6 +72,8 @@ class Tree:
         self.unreadable = 0
         self.in_cloud = 0
         self.other_drives = 0
+        self.inside_tool = False  # the scan started below a folder with one of TOOL_MARKERS
+        self.suggestions = None  # worked out when first asked for
 
     def add(self, name, parent=None):
         inherited = parent.in_bundle if parent else any(map(is_bundle, self.path.split(os.sep)))
@@ -72,6 +91,17 @@ class Tree:
                 parent.files += folder.files
                 for index, size in enumerate(folder.mix):
                     parent.mix[index] += size
+
+    def trail(self, folder):
+        """The folders from the top of the scan down to this one."""
+        steps = []
+        while folder:
+            steps.append(folder)
+            folder = folder.parent
+        return steps[::-1]
+
+    def path_of(self, folder):
+        return os.path.join(self.path, *(step.name for step in self.trail(folder)[1:]))
 
     def describe(self, folder_id):
         """Everything directly inside one folder, biggest first."""
@@ -93,15 +123,10 @@ class Tree:
             })
         items.sort(key=lambda item: (-item["size"], item["name"].lower()))
 
-        trail = []
-        step = folder
-        while step:
-            trail.append({"folder": step.id, "name": step.name})
-            step = step.parent
-        trail.reverse()
         return {
-            "scan": self.scan_id, "folder": folder.id, "trail": trail, "state": folder.state,
-            "path": os.path.join(self.path, *(step["name"] for step in trail[1:])),
+            "scan": self.scan_id, "folder": folder.id, "state": folder.state,
+            "trail": [{"folder": step.id, "name": step.name} for step in self.trail(folder)],
+            "path": self.path_of(folder),
             "size": folder.size, "files": folder.files, "mix": folder.mix, "items": items,
             "finished": self.finished, "unreadable": self.unreadable,
             "inCloud": self.in_cloud, "otherDrives": self.other_drives,
@@ -181,6 +206,7 @@ class Scanner:
 
     def _walk(self, scan_id, path):
         tree = Tree(scan_id, path)
+        tree.inside_tool = _is_inside_tool(path)
         root = tree.add(os.path.basename(path) or path)
         info = os.stat(path)
         drives = {info.st_dev}

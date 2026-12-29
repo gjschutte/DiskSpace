@@ -324,6 +324,63 @@ function showSmall() {
   openDetails(smallTitle(), list, more);
 }
 
+async function showSuggestions(button) {
+  if (button.ariaBusy === "true") return;
+  const before = view;
+  button.ariaBusy = "true";
+  button.textContent = "Looking…";
+  let body;
+  try {
+    body = suggestionList(await ask(`/api/suggestions?scan=${before.scan}`));
+  } catch (error) {
+    body = [make("p", "", error.message)];
+  } finally {
+    button.ariaBusy = "false";
+    button.textContent = "Suggestions";
+  }
+  // Something else was opened in the meantime.
+  if (view !== before || $("results").hidden || details.open) return;
+  openDetails("Suggestions", ...body);
+}
+
+function suggestionList({ groups, unchecked }) {
+  const parts = [make("p", "message", groups.length
+    ? "For everything in this scan. DiskSpace removes nothing itself. Less space may come free than shown, because files can share space on disk."
+    : "Nothing stands out in this scan.")];
+  if (unchecked.length) parts.push(make("p", "message", `Could not be read, so not checked: ${unchecked.join(", ")}.`));
+  for (const group of groups) {
+    parts.push(make("section", "group",
+      make("h3", "", group.title, make("span", "size", `up to ${bytes(group.size)}`)),
+      make("p", "message", group.about),
+      make("ul", "", ...group.items.map(suggestion))));
+    const left = group.count - group.items.length;
+    if (left) parts.at(-1).append(make("p", "message", `And ${whole.format(left)} smaller ${left === 1 ? "one" : "ones"}.`));
+  }
+  return parts;
+}
+
+function suggestion(item) {
+  const entry = make("li", "suggestion", make("p", "title", make("span", "name", item.name), make("span", "size", bytes(item.size))));
+  if (item.modified !== null) {
+    const date = new Date(item.modified * 1000).toLocaleDateString([], { dateStyle: "long" });
+    entry.append(make("p", "message", `Not modified since ${date}`));
+  }
+  entry.append(make("p", "", item.advice));
+  if (item.command) entry.append(make("code", "", item.command));
+  for (const place of item.places) {
+    const button = make("button", "place", place.path);
+    button.type = "button";
+    button.title = "Show this folder";
+    button.addEventListener("click", () => {
+      details.close();
+      go(place.folder);
+    });
+    entry.append(button);
+  }
+  if (item.morePlaces) entry.append(make("p", "message", `And ${whole.format(item.morePlaces)} more.`));
+  return entry;
+}
+
 function openDetails(title, ...body) {
   hideTip();
   $("details-title").textContent = title;
@@ -481,6 +538,7 @@ document.addEventListener("keydown", (event) => {
 const actions = {
   pick,
   up,
+  suggestions: showSuggestions,
   start() {
     history.pushState({ start: true }, "");
     showStart();

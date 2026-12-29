@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .scanner import ScanError, Scanner
+from .suggestions import suggest
 
 STATIC = Path(__file__).parent / "static"
 PAGES = {
@@ -76,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self.server.scanner.status())
         elif url.path == "/api/folder":
             self._folder(parse_qs(url.query))
+        elif url.path == "/api/suggestions":
+            self._suggestions(parse_qs(url.query))
         else:
             self._error(404, "Not found.")
 
@@ -123,16 +126,32 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {})
 
     def _folder(self, query):
+        found = self._find(query, "id")
+        if found:
+            tree, folder = found
+            self._json(200, tree.describe(folder))
+
+    def _suggestions(self, query):
+        found = self._find(query)
+        if found:
+            tree, _ = found
+            if tree.suggestions is None:
+                tree.suggestions = suggest(tree)
+            self._json(200, tree.suggestions)
+
+    def _find(self, query, folder_key=None):
+        """The tree and folder id a request is about, or None after sending an error."""
         tree = self.server.scanner.tree
         try:
-            scan, folder = int(query["scan"][0]), int(query["id"][0])
+            scan = int(query["scan"][0])
+            folder = int(query[folder_key][0]) if folder_key else 0
         except (KeyError, ValueError):
             self._error(400, "That request could not be read.")
-            return
+            return None
         if not tree or tree.scan_id != scan or not 0 <= folder < len(tree.folders):
             self._error(404, "That folder is not in the latest scan.")
-            return
-        self._json(200, tree.describe(folder))
+            return None
+        return tree, folder
 
     def _host_is_ours(self):
         # Stops another website from reaching us through a name it controls.

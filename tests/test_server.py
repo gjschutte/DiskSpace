@@ -42,8 +42,23 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.ask("GET", f"/api/folder?{query}")[0], 404)
         self.assertEqual(self.ask("GET", "/api/folder?id=x")[0], 400)
 
+    def test_suggestions(self):
+        self.assertEqual(self.ask("GET", "/api/suggestions?scan=1")[0], 404)
+        self.ask("POST", "/api/scan", {"path": str(self.root)})
+        self.server.scanner.wait(10)
+        scan = self.server.scanner.tree.scan_id
+        with mock.patch.object(server_module, "suggest", wraps=server_module.suggest) as suggest:
+            for _ in range(2):
+                code, body = self.ask("GET", f"/api/suggestions?scan={scan}")
+                self.assertEqual((code, json.loads(body)["groups"]), (200, []))
+        suggest.assert_called_once()
+        self.assertEqual(self.ask("GET", "/api/suggestions?scan=99")[0], 404)
+        for query in ("", "?scan=x"):
+            self.assertEqual(self.ask("GET", f"/api/suggestions{query}")[0], 400)
+
     def test_token_is_required(self):
         for method, path in (("GET", "/api/status"), ("GET", "/api/folder?scan=1&id=0"),
+                             ("GET", "/api/suggestions?scan=1"),
                              ("POST", "/api/scan"), ("POST", "/api/pick"), ("POST", "/api/cancel")):
             self.assertEqual(self.ask(method, path, X_Token="wrong")[0], 403, path)
 
