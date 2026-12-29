@@ -7,6 +7,7 @@ shows this as advice.
 import os
 import re
 import time
+from collections import namedtuple
 
 from .filetypes import TYPES, file_type
 from .scanner import DENIED, TOOL_MARKERS
@@ -20,56 +21,136 @@ OLD_DOWNLOAD = 30 * DAY
 MOST_ITEMS = 100   # sent per group
 MOST_PLACES = 20   # sent per set of duplicates
 MOST_UNCHECKED = 10
-# Files people make or download. Program files and unknown types may be needed by
-# something installed, so they are never suggested on their own.
-JUDGED = {TYPES.index(name) for name in ("video", "images", "audio", "documents", "archives")}
 # Not every file of type "archives": virtual machine disks and writable disk
 # images can hold the only copy of someone's data.
 INSTALLERS = (".dmg", ".pkg", ".xip", ".iso", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar")
 
-REBUILD, TOOL, LOOK, DUPLICATE = range(4)
-GROUPS = (
-    ("Can be rebuilt", "Apps and tools normally make these again when they need them. That can take time or a download."),
-    ("Clean up with their own tool", "Check what is inside first. Some of this cannot be brought back."),
-    ("Worth a look", "Large or old files. An old date does not prove that a file is unused."),
-    ("Possible duplicates", "Same length and same name, apart from endings such as “(1)” or “copy”. DiskSpace "
-                            "does not open files, so compare them before deleting. The sizes leave out one copy of each."),
+# The texts are for people who do not know how a Mac works inside. Technical words
+# and Terminal commands belong only in the DEVELOPER group.
+TEMPORARY, BACKUP, DOWNLOAD, LOOK, DUPLICATE, DEVELOPER = range(6)
+GROUPS = (  # title, explanation, closed at first
+    ("Temporary files from apps", "Apps save these to work faster, and normally make them again when needed.", False),
+    ("Trash and device backups", "Look through these first. What you delete here cannot be brought back.", False),
+    ("Old downloads", "Installers and packed files in Downloads, last changed more than a month ago. "
+                      "You often need them only once.", False),
+    ("Large files you have not changed for a year", "You may still open or need them: only you can tell.", False),
+    ("Files you may have twice", "These have the same size and almost the same name. DiskSpace does not open files, so "
+                                 "compare them yourself. The sizes leave out one copy of each.", False),
+    ("For software developers", "Files from tools for writing software. If you do not recognise these names, "
+                                "leave them alone.", True),
 )
+SAFE, CHECK, FINAL = range(3)  # same order as SAFETY in app.js
 
-FINDER = "Delete it in Finder."
-CACHE = ("Look inside first: a few apps also keep data here that they cannot make again. "
-         "If it holds only temporary files, quit the app and delete the folder in Finder.")
-HISTORY = ("Do not delete the folder: it also holds Local History, which can be the only copy of earlier work. "
-           "In the editor, choose File, then Invalidate Caches, and leave the Local History option off.")
+# What a suggestion says. Commands are fixed text: they must never contain a name
+# found on the disk.
+Advice = namedtuple("Advice", "group name safety what after steps command", defaults=(None,))
 
-# Path inside the home folder, group, name, advice, command. Commands are fixed
-# text: they must never contain a name found on the disk.
-KNOWN = (
-    ("Library/Caches/Homebrew", REBUILD, "Homebrew downloads",
-     "Run this in Terminal. It also removes old versions of the packages you installed: "
-     "add --dry-run at the end to see first what would go.", "brew cleanup --prune=all"),
-    ("Library/Caches/pip", REBUILD, "pip cache", "Run this in Terminal.", "python3 -m pip cache purge"),
-    (".cache/uv", REBUILD, "uv cache", "Run this in Terminal.", "uv cache clean"),
-    (".npm/_cacache", REBUILD, "npm cache", "Run this in Terminal.", "npm cache clean --force"),
-    ("Library/Developer/Xcode/DerivedData", REBUILD, "Xcode build files",
-     "Quit Xcode, then delete the folder in Finder.", None),
-    ("Library/Caches/JetBrains", TOOL, "JetBrains caches", HISTORY, None),
-    (".Trash", TOOL, "Trash", "Look through it, then empty the Trash in Finder. This cannot be undone.", None),
-    ("Library/Application Support/MobileSync/Backup", TOOL, "iPhone and iPad backups",
-     "Connect the device, select it in Finder and choose Manage Backups. A deleted backup cannot be brought back.", None),
-    ("Library/Developer/CoreSimulator/Devices", TOOL, "iOS simulators",
-     "This removes only simulators that your version of Xcode can no longer use, with the data inside them.",
-     "xcrun simctl delete unavailable"),
-    ("Library/Developer/Xcode/Archives", TOOL, "Xcode archives",
-     "In Xcode, open Window, then Organizer. Keep archives of released apps: they are needed to read crash reports.", None),
-    ("Library/Developer/Xcode/iOS DeviceSupport", TOOL, "Xcode device support",
-     "Delete the iOS versions you no longer use in Finder. Xcode fetches them again from a connected device.", None),
-    ("Library/Containers/com.docker.docker/Data", TOOL, "Docker data",
-     "This removes stopped containers, unused networks, untagged images and unused build cache. "
-     "Do not delete the folder itself: it holds all your containers and volumes.",
-     "docker system prune"),
-)
+GO = ("Click “Copy location” below.",
+      "In Finder, open the Go menu and choose Go to Folder. Paste the location and press Return.")
+EMPTY = "Empty the Trash when you are sure. Only then does the space come free."
+IN_TRASH = "It goes to the Trash first. You can put it back until you empty the Trash."
+INSIDE = (*GO, "The folder opens. If you see anything you made yourself or want to keep, stop here.",
+          "Otherwise, move everything inside it to the Trash.", EMPTY)
+FOLDER = ("Move this folder to the Trash in Finder.", EMPTY)
+RUN = "Run this in Terminal:"
+HISTORY = {
+    "safety": CHECK,
+    "what": "Indexes and other caches of a code editor, together with its Local History.",
+    "after": "Local History can be the only copy of earlier work, so do not delete the folder itself.",
+    "steps": ("In the editor, choose File, then Invalidate Caches.", "Leave the Local History option off."),
+}
+
+KNOWN = {  # path inside the home folder: advice
+    "Library/Caches/Homebrew": Advice(
+        DEVELOPER, "Homebrew downloads", SAFE, "Downloaded packages, and old versions of installed ones.",
+        "Homebrew downloads packages again when needed. Old versions of installed packages are removed too.",
+        ("To see first what would go, add --dry-run at the end.", RUN), "brew cleanup --prune=all"),
+    "Library/Caches/pip": Advice(
+        DEVELOPER, "pip cache", SAFE, "Downloaded Python packages.", "pip downloads them again when needed.",
+        (RUN,), "python3 -m pip cache purge"),
+    ".cache/uv": Advice(
+        DEVELOPER, "uv cache", SAFE, "Downloaded Python packages.", "uv downloads them again when needed.",
+        (RUN,), "uv cache clean"),
+    ".npm/_cacache": Advice(
+        DEVELOPER, "npm cache", SAFE, "Downloaded JavaScript packages.", "npm downloads them again when needed.",
+        (RUN,), "npm cache clean --force"),
+    "Library/Developer/Xcode/DerivedData": Advice(
+        DEVELOPER, "Xcode build files", SAFE, "Files that Xcode made while building your projects.",
+        "The next build makes them again, and takes longer.", ("Quit Xcode.", *FOLDER)),
+    "Library/Caches/JetBrains": Advice(DEVELOPER, "JetBrains caches", **HISTORY),
+    ".Trash": Advice(
+        BACKUP, "Trash", FINAL, "Things you deleted earlier. They take up space until you empty the Trash.",
+        "Everything in the Trash is gone for good.",
+        ("Click the Trash in the Dock and look through it.",
+         "To keep something, hold Control, click it and choose Put Back.",
+         "Click Empty at the top of the window.")),
+    "Library/Application Support/MobileSync/Backup": Advice(
+        BACKUP, "iPhone and iPad backups", FINAL, "Copies of an iPhone or iPad, kept on this Mac.",
+        "You can no longer restore a device from a backup you delete.",
+        ("Connect the iPhone or iPad to this Mac.", "Open Finder and click the device in the sidebar.",
+         "Click Manage Backups, choose a backup you no longer need and delete it.")),
+    "Library/Developer/CoreSimulator/Devices": Advice(
+        DEVELOPER, "iOS simulators", FINAL, "Simulated iPhones and iPads, with the apps and data inside them.",
+        "The command removes only simulators that your version of Xcode can no longer use, with their data.",
+        (RUN,), "xcrun simctl delete unavailable"),
+    "Library/Developer/Xcode/Archives": Advice(
+        DEVELOPER, "Xcode archives", FINAL, "Finished builds of your apps.",
+        "Crash reports of a released app cannot be read without its archive.",
+        ("In Xcode, open Window, then Organizer.", "Delete archives of versions that nobody uses any more.")),
+    "Library/Developer/Xcode/iOS DeviceSupport": Advice(
+        DEVELOPER, "Xcode device support", SAFE, "Files for testing on iPhones and iPads, for each iOS version.",
+        "Xcode fetches them again from a connected device.",
+        ("In Finder, move the iOS versions you no longer use to the Trash.", EMPTY)),
+    "Library/Containers/com.docker.docker/Data": Advice(
+        DEVELOPER, "Docker data", FINAL, "All your containers, images and volumes.",
+        "The command removes stopped containers, unused networks, untagged images and unused build cache. "
+        "Do not delete the folder itself: it holds everything.",
+        (RUN,), "docker system prune"),
+}
 CACHES = "Library/Caches"  # every folder directly inside is a suggestion of its own
+
+# Folders in there that belong to developer tools, in lower case.
+DEVELOPER_CACHES = {"bun", "cocoapods", "com.apple.python", "composer", "cypress", "deno", "electron",
+                    "electron-builder", "go-build", "golangci-lint", "node-gyp", "org.carthage.carthagekit",
+                    "org.swift.swiftpm", "pnpm", "puppeteer", "pylint", "pypoetry", "typescript", "yarn"}
+DEVELOPER_PREFIXES = ("com.apple.dt.", "ms-playwright")
+# Folder names, in lower case, that do not look like the app they belong to.
+APP_NAMES = {
+    "com.anthropic.claudefordesktop": "Claude",
+    "com.apple.appstore": "App Store",
+    "com.apple.itunes": "Music and iTunes",
+    "com.apple.mail": "Mail",
+    "com.apple.maps": "Maps",
+    "com.apple.music": "Music",
+    "com.apple.news": "News",
+    "com.apple.photos": "Photos",
+    "com.apple.podcasts": "Podcasts",
+    "com.apple.safari": "Safari",
+    "com.apple.safari.safebrowsing": "Safari",
+    "com.apple.tv": "TV",
+    "com.google.googleupdater": "Google’s updater",
+    "com.googlecode.iterm2": "iTerm2",
+    "com.microsoft.edgemac": "Microsoft Edge",
+    "com.microsoft.teams2": "Microsoft Teams",
+    "com.microsoft.vscode": "Visual Studio Code",
+    "com.tinyspeck.slackmacgap": "Slack",
+    "google": "Google Chrome and other Google apps",
+    "net.whatsapp.whatsapp": "WhatsApp",
+    "org.mozilla.firefox": "Firefox",
+}
+MAC_CACHES = {"amsdatamigratortool", "askpermissiond", "cloudkit", "familycircle", "familycircled", "gamekit",
+              "geoservices", "passkit"}  # parts of macOS without "com.apple." in their name
+MAC_PART, MAC_PARTS = "Part of macOS (", "parts of macOS"
+UPDATES = re.compile(r"(?:\.shipit|[-.]updater)$", re.IGNORECASE)
+REVERSED = re.compile(r"(?:ai|app|co|com|de|dev|eu|io|me|net|nl|org|tv|us)\.([^.]+)(?:\.(.+))?", re.IGNORECASE)
+EMPTY_WORDS = {"app", "application", "client", "desktop", "helper", "mac", "macos", "osx"}
+
+# Files people make or download. Program files and unknown types may be needed by
+# something installed, so they are never suggested on their own.
+FILE_KINDS = {TYPES.index(name): words for name, words in (
+    ("video", "A video"), ("images", "A photo or other picture"), ("audio", "Music or another sound recording"),
+    ("documents", "A document"), ("archives", "A packed file or disk image"),
+)}
 
 # A folder with an extension may be one document in Finder, a library, an app or
 # a backup. Removing a single file from inside would damage it. No list of such
@@ -92,29 +173,29 @@ PERSONAL = {HOME_TOP, HOME, DOWNLOADS, DRIVE_TOP, DRIVE}
 
 
 def suggest(tree, home=None, now=None):
-    """Groups of suggestions for the whole scan, biggest first."""
+    """Groups of suggestions for the whole scan, each with the biggest first."""
     home = home or os.path.realpath(os.path.expanduser("~"))
     now = time.time() if now is None else now
-    found = [[] for _ in GROUPS]  # (size, name, modified, advice, command, places)
+    found = [[] for _ in GROUPS]  # (size, advice, modified, places)
     unchecked = []
 
     known = {}
     unread = set()
-    for path, group, name, advice, command in KNOWN:
+    for path, advice in KNOWN.items():
         folder, exact = _locate(tree, os.path.join(home, path))
         if folder and folder.state == DENIED:
-            unchecked.append(name)
+            unchecked.append(advice.name)
             unread.add(folder.id)
         elif exact:
-            known[folder.id] = (group, name, advice, command)
+            known[folder.id] = advice
     caches, exact = _locate(tree, os.path.join(home, CACHES))
     if caches and caches.state == DENIED:
-        unchecked.append("App caches")
+        unchecked.append(GROUPS[TEMPORARY][0].lower())
     elif exact:
         for child in caches.folders:
             if child.id not in unread:
-                for folder_id, rule in _cache_rules(child):
-                    known.setdefault(folder_id, rule)
+                for folder_id, advice in _cache_rules(child):
+                    known.setdefault(folder_id, advice)
 
     above = os.path.dirname(_plain(tree.path))
     starts = {}
@@ -137,17 +218,18 @@ def suggest(tree, home=None, now=None):
         if parent == CLAIMED:
             areas[folder.id] = CLAIMED
             if folder.state == DENIED:
-                partly.append(f"part of {_claimed_by(folder, claims)}")
+                name = _claimed_by(folder, claims)
+                partly.append(name if name == MAC_PARTS else f"part of {name}")
             continue
-        rule = known.get(folder.id) or (_project_rule(folder) if parent in PERSONAL else None)
-        if rule:
-            group, name, advice, command = rule
+        advice = known.get(folder.id) or (_project_rule(folder) if parent in PERSONAL else None)
+        if advice:
             areas[folder.id] = CLAIMED
-            claims[folder.id] = name
+            # The names of macOS's own parts mean nothing to most people: mention them once.
+            claims[folder.id] = MAC_PARTS if advice.name.startswith(MAC_PART) else advice.name
             if folder.state == DENIED:
-                partly.append(name)
+                partly.append(claims[folder.id])
             if folder.size >= MIN_SIZE:
-                found[group].append((folder.size, name, None, advice, command, [(folder, None)]))
+                found[advice.group].append((folder.size, advice, None, [(folder, None)]))
             continue
         area = starts.get(folder.id) or _step(parent, folder.name)
         if folder.name.lower() == "library" and parent in (HOME, DOWNLOADS, DRIVE):
@@ -158,7 +240,7 @@ def suggest(tree, home=None, now=None):
         if area in PERSONAL:
             if folder.state == DENIED:
                 denied.append(folder.name)
-            _look_at_files(folder, area, now, found[LOOK], copies)
+            _look_at_files(folder, area, now, found, copies)
 
     denied += dict.fromkeys(partly)  # each name once
     unchecked += denied[:MOST_UNCHECKED]
@@ -169,24 +251,73 @@ def suggest(tree, home=None, now=None):
         if len(places) > 1:
             sizes = [size for size, _, _ in places]
             found[DUPLICATE].append((
-                sum(sizes) - max(sizes), name, None, f"{len(places)} files that look like copies of each other.", None,
+                sum(sizes) - max(sizes), _duplicate(name, len(places)), None,
                 [(folder, file) for _, folder, file in places],
             ))
     return {
         "scan": tree.scan_id, "unchecked": unchecked,
-        "groups": [_group(tree, *words, items) for words, items in zip(GROUPS, found) if items],
+        "groups": [_group(tree, home, *words, items) for words, items in zip(GROUPS, found) if items],
     }
 
 
 def _cache_rules(folder):
-    """The suggestions for one folder in ~/Library/Caches, as (folder id, rule)."""
+    """The suggestions for one folder in ~/Library/Caches, as (folder id, advice)."""
     if folder.name == "Google" and any(child.name.startswith("AndroidStudio") for child in folder.folders):
         return [
-            (child.id, (TOOL, child.name, HISTORY, None) if child.name.startswith("AndroidStudio")
-             else (REBUILD, f"{child.name} in Google", CACHE, None))
+            (child.id, Advice(DEVELOPER, child.name, **HISTORY) if child.name.startswith("AndroidStudio")
+             else _temporary(f"Google {child.name}"))
             for child in folder.folders
         ]
-    return [(folder.id, (REBUILD, folder.name, CACHE, None))]
+    return [(folder.id, _cache_advice(folder.name))]
+
+
+def _cache_advice(folder_name):
+    plain = folder_name.lower()
+    name = _app_name(folder_name)
+    if plain in DEVELOPER_CACHES or plain.startswith(DEVELOPER_PREFIXES):
+        return Advice(DEVELOPER, folder_name, SAFE, "Files that a developer tool saved to work faster.",
+                      "The tool normally downloads or makes them again.", INSIDE)
+    if _is_part_of_mac(plain):
+        return Advice(TEMPORARY, name, CHECK, "Files that macOS itself saved to work faster.",
+                      "macOS normally makes them again. It also clears them itself when space runs low, "
+                      "so you can leave them alone.", INSIDE)
+    if UPDATES.search(folder_name):
+        return Advice(TEMPORARY, name, SAFE, "Downloaded updates for an app, often already installed.",
+                      "The app downloads an update again if it still needs one.",
+                      ("Quit the app if it is open.", *INSIDE))
+    return _temporary(name)
+
+
+def _temporary(name):
+    return Advice(TEMPORARY, name, SAFE, "Files that an app saved to work faster.",
+                  "The app normally makes them again. It may be slower the first time you open it.",
+                  ("Quit the app if it is open.", *INSIDE))
+
+
+def _is_part_of_mac(plain):
+    return plain in MAC_CACHES or plain.startswith("com.apple.") and plain not in APP_NAMES
+
+
+def _app_name(folder_name):
+    """A readable name for a folder in ~/Library/Caches, such as "Spotify" for com.spotify.client."""
+    plain = folder_name.lower()
+    if plain in APP_NAMES:
+        return APP_NAMES[plain]
+    if _is_part_of_mac(plain):
+        return f"{MAC_PART}{folder_name.removeprefix('com.apple.')})"
+    app = UPDATES.sub("", folder_name)
+    if app and app != folder_name:
+        name = _app_name(app)
+        return f"Updates for {name[0].upper()}{name[1:]}"
+    parts = REVERSED.fullmatch(folder_name)
+    if not parts:
+        return folder_name
+    company, rest = parts.groups()
+    words = [word for word in (rest or "").split(".") if word]
+    while words and words[-1].lower() in EMPTY_WORDS:
+        words.pop()
+    name = (" ".join(words) or company).replace("-", " ")
+    return name[0].upper() + name[1:]
 
 
 def _claimed_by(folder, claims):
@@ -261,12 +392,15 @@ def _is_mac_library(folder):
 def _project_rule(folder):
     """Folders that a developer's tools can make again, if the evidence is there."""
     if folder.name == "node_modules" and folder.parent and "package.json" in folder.parent.names:
-        return REBUILD, _in_project(folder), f"{FINDER} Installing the project's packages brings it back.", None
+        return Advice(DEVELOPER, _in_project(folder), SAFE, "JavaScript packages that a project uses.",
+                      "Installing the project's packages brings it back.", FOLDER)
     if folder.name in (".venv", "venv") and "pyvenv.cfg" in folder.names:
-        return (REBUILD, _in_project(folder),
-                f"{FINDER} First check that the project lists its packages, so you can install them again.", None)
+        return Advice(DEVELOPER, _in_project(folder), CHECK, "A Python environment with the packages of a project.",
+                      "You have to make the environment and install its packages again.",
+                      ("Check that the project lists its packages, so you can install them again.", *FOLDER))
     if folder.name == "target" and "CACHEDIR.TAG" in folder.names:
-        return REBUILD, _in_project(folder), f"{FINDER} The next build makes it again.", None
+        return Advice(DEVELOPER, _in_project(folder), SAFE, "Files made while building a project.",
+                      "The next build makes it again, and takes longer.", FOLDER)
     return None
 
 
@@ -279,30 +413,58 @@ def _look_at_files(folder, area, now, found, copies):
     for index, name in enumerate(folder.names):
         size = numbers[index * 3]
         # The size check also skips further hard links, which are -1.
-        if size < MIN_SIZE or file_type(name) not in JUDGED:
+        if size < MIN_SIZE:
+            continue
+        kind = file_type(name)
+        if kind not in FILE_KINDS:
             continue
         length, modified = numbers[index * 3 + 1], numbers[index * 3 + 2]
         copies.setdefault((COPY_ENDING.sub("", name), length), []).append((size, folder, name))
         age = now - modified
         if area == DOWNLOADS and age > OLD_DOWNLOAD and name.lower().endswith(INSTALLERS):
-            advice = "An installer or archive in Downloads. If you have installed or unpacked it, delete it in Finder."
+            advice = Advice(
+                DOWNLOAD, name, CHECK, "An installer or packed file", IN_TRASH,
+                (*GO, "If you have already installed or unpacked it, move it to the Trash.", EMPTY))
         elif size >= LARGE and age > FORGOTTEN:
-            advice = "If you no longer need it, delete it in Finder, or move it to another drive."
+            advice = Advice(
+                LOOK, name, CHECK, FILE_KINDS[kind], IN_TRASH,
+                (*GO, "Open the file to see what it is.",
+                 "If you no longer need it, move it to the Trash. To keep it, you can move it to another drive.", EMPTY))
         else:
             continue
-        found.append((size, name, modified, advice, None, [(folder, name)]))
+        found[advice.group].append((size, advice, modified, [(folder, name)]))
 
 
-def _group(tree, title, about, found):
-    found.sort(key=lambda item: (-item[0], item[1].lower()))
+def _duplicate(name, count):
+    return Advice(
+        DUPLICATE, name, CHECK, f"{count} files that look like copies of each other.",
+        "The copy you remove goes to the Trash first. You can put it back until you empty the Trash.",
+        (*GO, "Do this for each file, then open and compare them.",
+         "If they are the same, keep one and move the others to the Trash.", EMPTY))
+
+
+def _group(tree, home, title, about, closed, found):
+    found.sort(key=lambda item: (-item[0], item[1].name.lower()))
     items = []
-    for size, name, modified, advice, command, places in found[:MOST_ITEMS]:
+    for size, advice, modified, places in found[:MOST_ITEMS]:
+        paths = [(folder.id, os.path.join(tree.path_of(folder), file or "").rstrip("/"))
+                 for folder, file in places[:MOST_PLACES]]
         items.append({
-            "name": name, "size": size, "modified": modified, "advice": advice, "command": command,
-            "places": [
-                {"folder": folder.id, "path": os.path.join(tree.path_of(folder), file or "").rstrip("/")}
-                for folder, file in places[:MOST_PLACES]
-            ],
+            "name": advice.name, "size": size, "modified": modified, "safety": advice.safety, "what": advice.what,
+            "after": advice.after, "steps": advice.steps, "command": advice.command,
+            "places": [{"folder": folder, "path": path, "where": _where(path, home)} for folder, path in paths],
             "morePlaces": max(len(places) - MOST_PLACES, 0),
         })
-    return {"title": title, "about": about, "count": len(found), "size": sum(item[0] for item in found), "items": items}
+    return {"title": title, "about": about, "closed": closed, "count": len(found),
+            "size": sum(item[0] for item in found), "items": items}
+
+
+def _where(path, home):
+    """The names to show for a path: from the home folder or the drive, if it is in one."""
+    names = path.strip("/").split("/")
+    plain = _plain(path).strip("/").split("/")
+    names = names[len(names) - len(plain):]  # without /System/Volumes/Data
+    start = _plain(home).strip("/").split("/")
+    if plain[:len(start)] == start:
+        return names[len(start):] or ["Home folder"]
+    return names[1:] if plain[0] == "volumes" and len(names) > 1 else names
