@@ -49,6 +49,9 @@ GO = ("Click “Copy location” below.",
       "In Finder, open the Go menu and choose Go to Folder. Paste the location and press Return.")
 EMPTY = "Empty the Trash when you are sure. Only then does the space come free."
 IN_TRASH = "It goes to the Trash first. You can put it back until you empty the Trash."
+# The scan does not know which drives are on a network.
+ON_DRIVE = ("On a network drive, Finder may delete it at once, and you cannot put it back. "
+            "On other drives it goes to the Trash first.")
 INSIDE = (*GO, "The folder opens. If you see anything you made yourself or want to keep, stop here.",
           "Otherwise, move everything inside it to the Trash.", EMPTY)
 FOLDER = ("Move this folder to the Trash in Finder.", EMPTY)
@@ -169,7 +172,8 @@ COPY_ENDING = re.compile(r"(?<=\S)(?: \(\d{1,2}\)| (?:copy|kopie)(?: \d{1,2})?)+
 
 # Whose files a folder holds. Only personal files are judged by name, size or age.
 OUTSIDE, HOME_TOP, HOME, DOWNLOADS, DRIVE_TOP, DRIVE, CLAIMED = range(7)
-PERSONAL = {HOME_TOP, HOME, DOWNLOADS, DRIVE_TOP, DRIVE}
+DRIVES = {DRIVE_TOP, DRIVE}
+PERSONAL = {HOME_TOP, HOME, DOWNLOADS, *DRIVES}
 
 
 def suggest(tree, home=None, now=None):
@@ -250,8 +254,9 @@ def suggest(tree, home=None, now=None):
     for (name, _), places in copies.items():
         if len(places) > 1:
             sizes = [size for size, _, _ in places]
+            on_drive = any(areas[folder.id] in DRIVES for _, folder, _ in places)
             found[DUPLICATE].append((
-                sum(sizes) - max(sizes), _duplicate(name, len(places)), None,
+                sum(sizes) - max(sizes), _duplicate(name, len(places), on_drive), None,
                 [(folder, file) for _, folder, file in places],
             ))
     return {
@@ -427,7 +432,7 @@ def _look_at_files(folder, area, now, found, copies):
                 (*GO, "If you have already installed or unpacked it, move it to the Trash.", EMPTY))
         elif size >= LARGE and age > FORGOTTEN:
             advice = Advice(
-                LOOK, name, CHECK, FILE_KINDS[kind], IN_TRASH,
+                LOOK, name, CHECK, FILE_KINDS[kind], ON_DRIVE if area in DRIVES else IN_TRASH,
                 (*GO, "Open the file to see what it is.",
                  "If you no longer need it, move it to the Trash. To keep it, you can move it to another drive.", EMPTY))
         else:
@@ -435,10 +440,10 @@ def _look_at_files(folder, area, now, found, copies):
         found[advice.group].append((size, advice, modified, [(folder, name)]))
 
 
-def _duplicate(name, count):
+def _duplicate(name, count, on_drive):
     return Advice(
         DUPLICATE, name, CHECK, f"{count} files that look like copies of each other.",
-        "The copy you remove goes to the Trash first. You can put it back until you empty the Trash.",
+        ON_DRIVE if on_drive else IN_TRASH,
         (*GO, "Do this for each file, then open and compare them.",
          "If they are the same, keep one and move the others to the Trash.", EMPTY))
 

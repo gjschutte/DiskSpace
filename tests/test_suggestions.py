@@ -275,6 +275,18 @@ class SuggestTest(unittest.TestCase):
                         words = " ".join((group["title"], group["about"], item["name"], item["what"], item["after"], *item["steps"]))
                         self.assertNotRegex(words, technical)
 
+    def test_drives_are_not_promised_a_trash(self):
+        home, drive = (f"{HOME}/old.mov", 200, 900), ("/Volumes/NAS/films/old.mov", 200, 900)
+        for files, warned in (((home,), False), ((drive,), True), ((home, drive), True),
+                              ((home, (f"{HOME}/a/old.mov", 200, 900)), False)):
+            with self.subTest(files=files):
+                self.look(*files, path="/")
+                last = self.answer["groups"][-1]["items"]  # the duplicates, if there are any
+                self.assertEqual(["network drive" in item["after"] for item in last], [warned])
+                for item in self.answer["groups"][0]["items"]:
+                    on_drive = item["places"][0]["path"].startswith("/Volumes/")
+                    self.assertEqual("network drive" in item["after"], on_drive)
+
     def test_locations_are_readable(self):
         for path, where in (
             (HOME, ["films", "old.mov"]), ("/users/ME", ["films", "old.mov"]),
