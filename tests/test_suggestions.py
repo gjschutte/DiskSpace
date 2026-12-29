@@ -1,12 +1,17 @@
 import os
+import re
 import unittest
 from unittest import mock
 
 from diskspace.scanner import DENIED, Tree
-from diskspace.suggestions import DAY, DUPLICATE, GROUPS, LOOK, MB, MOST_ITEMS, MOST_UNCHECKED, REBUILD, TOOL, suggest
+from diskspace.suggestions import (
+    BACKUP, CHECK, DAY, DEVELOPER, DOWNLOAD, DUPLICATE, FINAL, GROUPS, KNOWN, LOOK, MB, MOST_ITEMS, MOST_UNCHECKED, SAFE,
+    TEMPORARY, _app_name, _cache_advice, suggest,
+)
 
 HOME = "/Users/me"
 NOW = 2_000_000_000
+NOTHING = [[] for _ in GROUPS]
 
 
 def build(files, path=HOME, denied=()):
@@ -38,7 +43,7 @@ class SuggestTest(unittest.TestCase):
         self.answer = suggest(build(files, **options), home, NOW)
         groups = {group["title"]: group for group in self.answer["groups"]}
         return [[(item["name"], item["size"] // MB) for item in groups[title]["items"]] if title in groups else []
-                for title, _ in GROUPS]
+                for title, _, _ in GROUPS]
 
     def test_known_places(self):
         library = f"{HOME}/Library"
@@ -47,8 +52,9 @@ class SuggestTest(unittest.TestCase):
             (f"{library}/Caches/tiny/c", 1, 0), (f"{HOME}/.npm/_cacache/d", 20, 0),
             (f"{HOME}/.Trash/old.mov", 500, 900),
         )
-        self.assertEqual(found[REBUILD], [("Homebrew downloads", 40), ("com.app", 30), ("npm cache", 20)])
-        self.assertEqual(found[TOOL], [("Trash", 500)])
+        self.assertEqual(found[DEVELOPER], [("Homebrew downloads", 40), ("npm cache", 20)])
+        self.assertEqual(found[TEMPORARY], [("App", 30)])
+        self.assertEqual(found[BACKUP], [("Trash", 500)])
         self.assertEqual(found[LOOK], [])
 
     def test_project_folders_need_their_marker(self):
@@ -56,8 +62,8 @@ class SuggestTest(unittest.TestCase):
                              ("venv", "venv/pyvenv.cfg"), ("target", "target/CACHEDIR.TAG")):
             with self.subTest(name=name):
                 big = (f"{HOME}/code/app/{name}/x/big", 50, 0)
-                self.assertEqual(self.look(big)[REBUILD], [])
-                self.assertEqual(self.look(big, (f"{HOME}/code/app/{marker}", 0, 0))[REBUILD], [(f"{name} in app", 50)])
+                self.assertEqual(self.look(big)[DEVELOPER], [])
+                self.assertEqual(self.look(big, (f"{HOME}/code/app/{marker}", 0, 0))[DEVELOPER], [(f"{name} in app", 50)])
 
     def test_nested_matches_count_once(self):
         project = f"{HOME}/app"
@@ -66,7 +72,8 @@ class SuggestTest(unittest.TestCase):
             (f"{project}/node_modules/a/node_modules/big.bin", 200, 900),
             (f"{project}/node_modules/b/big.bin", 200, 900),
         )
-        self.assertEqual(found, [[("node_modules in app", 400)], [], [], []])
+        self.assertEqual(found[DEVELOPER], [("node_modules in app", 400)])
+        self.assertEqual(sum(map(len, found)), 1)
 
     def test_only_personal_files_are_judged(self):
         for place in (f"{HOME}/Library/x", f"{HOME}/.vscode/extensions/x", f"{HOME}/Tool.app/x",
@@ -80,7 +87,7 @@ class SuggestTest(unittest.TestCase):
                     (f"{place}/old.mov", 200, 900), (f"{place}/two/old.mov", 200, 900),
                     (f"{place}/package.json", 0, 0), (f"{place}/node_modules/a", 50, 0), path="/",
                 )
-                self.assertEqual(found, [[], [], [], []])
+                self.assertEqual(found, NOTHING)
 
     def test_age_and_size_limits(self):
         found = self.look(
@@ -88,7 +95,7 @@ class SuggestTest(unittest.TestCase):
             (f"{HOME}/Downloads/in/app.dmg", 10, 31), (f"{HOME}/Downloads/new.dmg", 10, 29),
             (f"{HOME}/Downloads/tiny.dmg", 9, 31), (f"{HOME}/Documents/app.iso", 10, 31),
         )
-        self.assertEqual(found[LOOK], [("old.mov", 100), ("app.dmg", 10)])
+        self.assertEqual((found[LOOK], found[DOWNLOAD]), ([("old.mov", 100)], [("app.dmg", 10)]))
 
     def test_duplicates_leave_out_one_copy(self):
         found = self.look(
@@ -120,22 +127,22 @@ class SuggestTest(unittest.TestCase):
         old = f"{HOME}/Downloads/in/old.dmg"
         for path in ("/", "/Users", HOME, f"{HOME}/Downloads", f"{HOME}/Downloads/in"):
             with self.subTest(path=path):
-                self.assertEqual(self.look((old, 20, 90), path=path)[LOOK], [("old.dmg", 20)])
+                self.assertEqual(self.look((old, 20, 90), path=path)[DOWNLOAD], [("old.dmg", 20)])
                 self.assertEqual(self.answer["groups"][0]["items"][0]["places"][0]["path"], old)
         inside = f"{HOME}/Library/Caches"
-        self.assertEqual(self.look((f"{inside}/app/x", 20, 0), path=inside)[REBUILD], [("app", 20)])
-        self.assertEqual(self.look((f"{inside}/app/old.mov", 200, 900), path=f"{inside}/app"), [[], [], [], []])
+        self.assertEqual(self.look((f"{inside}/app/x", 20, 0), path=inside)[TEMPORARY], [("app", 20)])
+        self.assertEqual(self.look((f"{inside}/app/old.mov", 200, 900), path=f"{inside}/app"), NOTHING)
         for path in ("/Volumes", "/Volumes/USB", "/Volumes/USB/films"):
             self.assertEqual(self.look(("/Volumes/USB/films/old.mov", 200, 900), path=path)[LOOK], [("old.mov", 200)])
 
     def test_unreadable_places_are_named(self):
         self.look(denied=[f"{HOME}/.Trash", f"{HOME}/Library/Caches"])
-        self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "pip cache", "JetBrains caches", "Trash", "App caches"])
+        self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "pip cache", "JetBrains caches", "Trash", "temporary files from apps"])
 
     def test_only_files_people_make_are_judged(self):
         for name in ("lib.dylib", "a.msi", "data.unknown", "model", "x.o"):
             with self.subTest(name=name):
-                self.assertEqual(self.look((f"{HOME}/a/{name}", 200, 900), (f"{HOME}/b/{name}", 200, 900)), [[], [], [], []])
+                self.assertEqual(self.look((f"{HOME}/a/{name}", 200, 900), (f"{HOME}/b/{name}", 200, 900)), NOTHING)
 
     def test_conda_environments_are_left_alone(self):
         old = (f"{HOME}/tools/env/share/old.zip", 200, 900)
@@ -155,18 +162,23 @@ class SuggestTest(unittest.TestCase):
     def test_android_studio_is_kept_apart_from_other_google_caches(self):
         google = f"{HOME}/Library/Caches/Google"
         chrome = (f"{google}/Chrome/x", 30, 0)
-        self.assertEqual(self.look(chrome)[REBUILD], [("Google", 30)])
+        self.assertEqual(self.look(chrome)[TEMPORARY], [("Google Chrome and other Google apps", 30)])
         found = self.look(chrome, (f"{google}/AndroidStudio2025.1/LocalHistory/x", 50, 0))
-        self.assertEqual((found[REBUILD], found[TOOL]), ([("Chrome in Google", 30)], [("AndroidStudio2025.1", 50)]))
+        self.assertEqual((found[TEMPORARY], found[DEVELOPER]), ([("Google Chrome", 30)], [("AndroidStudio2025.1", 50)]))
 
     def test_homebrew_advice_mentions_old_versions(self):
         self.look((f"{HOME}/Library/Caches/Homebrew/a", 50, 0))
-        self.assertIn("old versions", self.answer["groups"][0]["items"][0]["advice"])
+        self.assertIn("Old versions", self.answer["groups"][0]["items"][0]["after"])
 
     def test_unreadable_parts_of_a_suggestion_are_named(self):
         caches = f"{HOME}/Library/Caches"
         self.look(denied=[f"{HOME}/.Trash/a", f"{HOME}/.Trash/b/c", f"{caches}/com.apple.Safari", f"{caches}/Homebrew"])
-        self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "part of Trash", "com.apple.Safari"])
+        self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "part of Trash", "Safari"])
+
+    def test_unreadable_parts_of_macos_are_named_once(self):
+        caches = f"{HOME}/Library/Caches"
+        self.look(denied=[f"{caches}/com.apple.bird", f"{caches}/CloudKit", f"{caches}/com.apple.homed/deep"])
+        self.assertEqual(self.answer["unchecked"], ["parts of macOS"])
 
     def test_unreadable_personal_folders_are_named(self):
         self.look(denied=[f"{HOME}/Downloads", f"{HOME}/Documents", f"{HOME}/.hidden", f"{HOME}/Library/Mail"])
@@ -175,28 +187,31 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(len(self.answer["unchecked"]), MOST_UNCHECKED + 1)
         self.assertEqual(self.answer["unchecked"][-1], "2 more")
 
-    def test_jetbrains_history_is_not_called_rebuildable(self):
+    def test_jetbrains_history_is_not_called_safe(self):
         found = self.look((f"{HOME}/Library/Caches/JetBrains/PyCharm/LocalHistory/x", 50, 0))
-        self.assertEqual((found[REBUILD], found[TOOL]), ([], [("JetBrains caches", 50)]))
+        self.assertEqual(found[DEVELOPER], [("JetBrains caches", 50)])
+        item = self.answer["groups"][0]["items"][0]
+        self.assertEqual(item["safety"], CHECK)
+        self.assertIn("do not delete the folder", item["after"])
 
     def test_virtual_machines_are_not_installers(self):
         files = [(f"{HOME}/Downloads/x.{ending}", 20, 90) for ending in ("qcow2", "vmdk", "vdi", "sparseimage", "jar")]
-        self.assertEqual(self.look(*files)[LOOK], [])
-        self.assertEqual(self.look((f"{HOME}/Downloads/X.DMG", 20, 90))[LOOK], [("X.DMG", 20)])
+        self.assertEqual(self.look(*files), NOTHING)
+        self.assertEqual(self.look((f"{HOME}/Downloads/X.DMG", 20, 90))[DOWNLOAD], [("X.DMG", 20)])
 
     def test_scans_inside_installed_packages(self):
         for path in ("node_modules", "node_modules/a", "venv/lib", "env/lib/site-packages"):
             with self.subTest(path=path):
                 path = f"{HOME}/app/{path}"
                 files = [(f"{path}/{name}/big.zip", 200, 900) for name in "ab"]
-                self.assertEqual(self.look(*files, path=path), [[], [], [], []])
+                self.assertEqual(self.look(*files, path=path), NOTHING)
 
     def test_paths_typed_in_another_way(self):
         for path in ("/users/ME/downloads", "/System/Volumes/Data/Users/me/Downloads", "/system/volumes/data/users/me/downloads"):
             with self.subTest(path=path):
-                self.assertEqual(self.look((f"{path}/old.dmg", 20, 90), path=path)[LOOK], [("old.dmg", 20)])
+                self.assertEqual(self.look((f"{path}/old.dmg", 20, 90), path=path)[DOWNLOAD], [("old.dmg", 20)])
         found = self.look(("/users/me/Library/Caches/app/x", 20, 0), ("/users/me/old.mov", 200, 900), path="/users/me")
-        self.assertEqual((found[REBUILD], found[LOOK]), ([("app", 20)], [("old.mov", 200)]))
+        self.assertEqual((found[TEMPORARY], found[LOOK]), ([("app", 20)], [("old.mov", 200)]))
 
     def test_system_names_deeper_on_a_drive_are_personal(self):
         for name in ("private", "bin", "System", "Library"):
@@ -217,6 +232,69 @@ class SuggestTest(unittest.TestCase):
         items = [item for group in self.answer["groups"] for item in group["items"]]
         self.assertEqual(len(items), 3)
         self.assertEqual({item["command"] for item in items}, {None})
+
+    def test_app_names_are_readable(self):
+        for folder, name in (
+            ("com.spotify.client", "Spotify"), ("com.apple.Safari", "Safari"), ("com.microsoft.VSCode", "Visual Studio Code"),
+            ("com.microsoft.VSCode.ShipIt", "Updates for Visual Studio Code"), ("antigravity-updater", "Updates for Antigravity"),
+            ("com.google.Chrome.canary", "Chrome canary"), ("org.videolan.vlc", "Vlc"),
+            ("com.apple.bird", "Part of macOS (bird)"), ("CloudKit", "Part of macOS (CloudKit)"),
+            ("Raspberry Pi", "Raspberry Pi"), ("mbuseragent", "mbuseragent"),
+            # Odd names must not break anything or end up empty.
+            ("com.", "com."), ("com.x", "X"), ("com.x.my-app", "My app"), ("com.app.app", "App"), (".ShipIt", ".ShipIt"), ("com.x..", "X"), ("ß", "ß"),
+        ):
+            with self.subTest(folder=folder):
+                self.assertEqual(_app_name(folder), name)
+
+    def test_caches_go_to_the_right_people(self):
+        for folder, group, safety in (
+            ("com.spotify.client", TEMPORARY, SAFE), ("com.apple.bird", TEMPORARY, CHECK), ("pylint", DEVELOPER, SAFE),
+            ("com.apple.dt.Xcode", DEVELOPER, SAFE), ("ms-playwright-go", DEVELOPER, SAFE),
+        ):
+            with self.subTest(folder=folder):
+                advice = _cache_advice(folder)
+                self.assertEqual((advice.group, advice.safety), (group, safety))
+
+    def test_every_suggestion_is_explained_in_plain_words(self):
+        technical = re.compile(r"cache|terminal|command|package|folder’s|~|/", re.IGNORECASE)
+        self.look(
+            *((f"{HOME}/{path}/x", 20, 0) for path in KNOWN), (f"{HOME}/Library/Caches/com.spotify.client/x", 20, 0),
+            (f"{HOME}/Library/Caches/com.apple.bird/x", 20, 0), (f"{HOME}/Library/Caches/com.a.b.ShipIt/x", 20, 0),
+            (f"{HOME}/Downloads/old.dmg", 20, 90), (f"{HOME}/old.mov", 200, 900), (f"{HOME}/a/old.mov", 200, 900),
+        )
+        self.assertEqual([group["title"] for group in self.answer["groups"]], [title for title, _, _ in GROUPS])
+        for group in self.answer["groups"]:
+            developer = group["title"] == GROUPS[DEVELOPER][0]
+            self.assertEqual(group["closed"], developer)
+            for item in group["items"]:
+                with self.subTest(name=item["name"]):
+                    self.assertIn(item["safety"], (SAFE, CHECK, FINAL))
+                    self.assertTrue(item["what"] and item["after"] and item["steps"])
+                    if not developer:
+                        self.assertIsNone(item["command"])
+                        words = " ".join((group["title"], group["about"], item["name"], item["what"], item["after"], *item["steps"]))
+                        self.assertNotRegex(words, technical)
+
+    def test_drives_are_not_promised_a_trash(self):
+        home, drive = (f"{HOME}/old.mov", 200, 900), ("/Volumes/NAS/films/old.mov", 200, 900)
+        for files, warned in (((home,), False), ((drive,), True), ((home, drive), True),
+                              ((home, (f"{HOME}/a/old.mov", 200, 900)), False)):
+            with self.subTest(files=files):
+                self.look(*files, path="/")
+                last = self.answer["groups"][-1]["items"]  # the duplicates, if there are any
+                self.assertEqual(["network drive" in item["after"] for item in last], [warned])
+                for item in self.answer["groups"][0]["items"]:
+                    on_drive = item["places"][0]["path"].startswith("/Volumes/")
+                    self.assertEqual("network drive" in item["after"], on_drive)
+
+    def test_locations_are_readable(self):
+        for path, where in (
+            (HOME, ["films", "old.mov"]), ("/users/ME", ["films", "old.mov"]),
+            ("/System/Volumes/Data/Users/me", ["films", "old.mov"]), ("/Volumes/USB", ["USB", "films", "old.mov"]),
+        ):
+            with self.subTest(path=path):
+                self.look((f"{path}/films/old.mov", 200, 900), path=path)
+                self.assertEqual(self.answer["groups"][0]["items"][0]["places"][0]["where"], where)
 
     def test_long_groups_are_cut_but_fully_counted(self):
         self.look(*((f"{HOME}/{index}.mov", 100, 900) for index in range(MOST_ITEMS + 5)))

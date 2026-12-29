@@ -10,9 +10,12 @@ const STATES = {
   cloud: "Kept in iCloud, not on this disk",
   drive: "On another drive, not measured",
 };
+// Same order as SAFE, CHECK and FINAL in suggestions.py.
+const SAFETY = [["safe", "Usually safe"], ["check", "Check first"], ["final", "Cannot be undone"]];
 const GAP = 2;
 const MIN_AREA = 380; // smaller blocks, in square pixels, are too fiddly to click
 const LIST_STEP = 200;
+const FIRST_SUGGESTIONS = 5; // shown per group before "Show all"
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -344,41 +347,91 @@ async function showSuggestions(button) {
 }
 
 function suggestionList({ groups, unchecked }) {
-  const parts = [make("p", "message", groups.length
-    ? "For everything in this scan. DiskSpace removes nothing itself. Less space may come free than shown, because files can share space on disk."
+  const parts = [make("p", "", groups.length
+    ? "DiskSpace never removes anything. You decide, and do it yourself. Click a suggestion to see what it is and how to remove it."
     : "Nothing stands out in this scan.")];
-  if (unchecked.length) parts.push(make("p", "message", `Could not be read, so not checked: ${unchecked.join(", ")}.`));
-  for (const group of groups) {
-    parts.push(make("section", "group",
-      make("h3", "", group.title, make("span", "size", `up to ${bytes(group.size)}`)),
-      make("p", "message", group.about),
-      make("ul", "", ...group.items.map(suggestion))));
-    const left = group.count - group.items.length;
-    if (left) parts.at(-1).append(make("p", "message", `And ${whole.format(left)} smaller ${left === 1 ? "one" : "ones"}.`));
+  if (groups.length) parts.push(make("p", "message", "Sizes are the most you can gain: sometimes less space comes free."));
+  if (unchecked.length) {
+    parts.push(make("details", "unchecked",
+      make("summary", "", `Some places could not be checked: ${unchecked.join(", ")}`),
+      make("p", "", "macOS did not let DiskSpace look there. To include them:"),
+      steps([
+        "Open System Settings, then Privacy & Security, then Full Disk Access.",
+        "Turn on the app you start DiskSpace from, such as Terminal.",
+        "Quit that app, start DiskSpace again and measure the folder again.",
+      ])));
   }
-  return parts;
+  return [...parts, ...groups.map(suggestionGroup)];
 }
 
-function suggestion(item) {
-  const entry = make("li", "suggestion", make("p", "title", make("span", "name", item.name), make("span", "size", bytes(item.size))));
-  if (item.modified !== null) {
-    const date = new Date(item.modified * 1000).toLocaleDateString([], { dateStyle: "long" });
-    entry.append(make("p", "message", `Not modified since ${date}`));
-  }
-  entry.append(make("p", "", item.advice));
-  if (item.command) entry.append(make("code", "", item.command));
-  for (const place of item.places) {
-    const button = make("button", "place", place.path);
-    button.type = "button";
-    button.title = "Show this folder";
-    button.addEventListener("click", () => {
-      details.close();
-      go(place.folder);
+function suggestionGroup(group) {
+  const title = make("h3", "", make("span", "name", group.title), make("span", "size", `up to ${bytes(group.size)}`));
+  const list = make("ul", "", ...group.items.slice(0, FIRST_SUGGESTIONS).map(suggestion));
+  const body = [make("p", "message", group.about), list];
+  const rest = group.items.slice(FIRST_SUGGESTIONS);
+  const left = group.count - group.items.length;
+  const cut = left ? [make("p", "message", `And ${whole.format(left)} smaller ${left === 1 ? "one" : "ones"}.`)] : [];
+  if (rest.length) {
+    const more = make("button", "", `Show all ${whole.format(group.items.length)}`);
+    more.type = "button";
+    more.addEventListener("click", () => {
+      const added = rest.map(suggestion);
+      list.append(...added);
+      more.replaceWith(...cut);
+      added[0].querySelector("summary").focus();
     });
-    entry.append(button);
+    body.push(more);
+  } else body.push(...cut);
+  return group.closed
+    ? make("details", "group", make("summary", "", title), ...body)
+    : make("section", "group", title, ...body);
+}
+
+const steps = (list) => make("ol", "steps", ...list.map((step) => make("li", "", step)));
+
+function suggestion(item) {
+  const [className, label] = SAFETY[item.safety];
+  let what = item.what;
+  if (item.modified !== null) {
+    what += `, last changed ${new Date(item.modified * 1000).toLocaleDateString([], { dateStyle: "long" })}`;
   }
+  const entry = make("details", "",
+    make("summary", "",
+      make("span", "title", make("span", "name", item.name), make("span", "size", bytes(item.size))),
+      make("span", "title", make("span", "message", what), make("span", `safety ${className}`, label))),
+    make("h4", "", "If you remove it"), make("p", "", item.after),
+    make("h4", "", "How to remove it"), steps(item.steps));
+  if (item.command) entry.append(make("code", "", item.command));
+  entry.append(make("h4", "", "Where it is"), ...item.places.map(placeOf));
   if (item.morePlaces) entry.append(make("p", "message", `And ${whole.format(item.morePlaces)} more.`));
-  return entry;
+  return make("li", "suggestion", entry);
+}
+
+function placeOf(place) {
+  const where = make("p", "", place.where.join(" › "));
+  const show = make("button", "", "Show in map");
+  show.type = "button";
+  show.addEventListener("click", () => {
+    details.close();
+    go(place.folder);
+  });
+  const buttons = make("div", "row", show);
+  // With a line break in it, a name could run as a command when pasted in Terminal.
+  if (!/\p{Cc}/u.test(place.path)) {
+    const copy = make("button", "", "Copy location");
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(place.path);
+        copy.textContent = "Copied";
+        setTimeout(() => { copy.textContent = "Copy location"; }, 2000);
+      } catch {
+        where.replaceChildren("Copying did not work. Select this location and copy it yourself:", make("code", "", place.path));
+      }
+    });
+    buttons.prepend(copy);
+  }
+  return make("div", "place", where, buttons);
 }
 
 function openDetails(title, ...body) {

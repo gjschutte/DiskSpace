@@ -42,20 +42,28 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 
 ## Suggestions
 
-Suggestions are advice: DiskSpace removes nothing itself. Click a location to
-see it in the map. There are four groups:
+Suggestions are advice: DiskSpace removes nothing itself. Click a suggestion to
+see what it is, what happens if you remove it, how to do that, and where it is.
+Each one has a label:
 
-- **Can be rebuilt**: app caches (look inside first), package caches, Xcode
-  build files, and `node_modules`, `.venv` and Rust `target` folders in your
-  projects.
-- **Clean up with their own tool**: the Trash, iPhone and iPad backups, iOS
-  simulators, Xcode archives and device support, JetBrains caches and
-  Docker data.
-- **Worth a look**: installers and archives in Downloads older than 30 days, and
-  files of 100 MB or more that were not modified for a year.
-- **Possible duplicates**: files with the same length and the same name, apart
-  from endings such as "(1)" or "copy". DiskSpace does not open files, so
+- **Usually safe**: apps normally make it again. Still look inside first, because
+  a few apps keep other things there too.
+- **Check first**: only you can tell whether you still need it.
+- **Cannot be undone**: once removed, it is gone for good.
+
+The suggestions are grouped:
+
+- **Temporary files from apps**: what apps and macOS saved to work faster, and
+  downloaded updates. Names are worked out from the folder's name.
+- **Trash and device backups**: the Trash, and iPhone and iPad backups.
+- **Old downloads**: installers and packed files in Downloads older than 30 days.
+- **Large files you have not changed for a year**: 100 MB or more.
+- **Files you may have twice**: files with the same length and the same name,
+  apart from endings such as "(1)" or "copy". DiskSpace does not open files, so
   compare them yourself before deleting one.
+- **For software developers**, closed at first: package caches, Xcode, iOS
+  simulators, Docker, JetBrains and Android Studio, and `node_modules`, `.venv`
+  and Rust `target` folders in your projects. Terminal commands appear only here.
 
 Finds under 10 MB are left out. Large files and duplicates are looked for only
 in your home folder and on drives you scan, and only among video, images, audio,
@@ -70,7 +78,7 @@ documents and archives. These places are left out:
 Folders that could not be read are named in the list, up to a limit.
 
 Less space may come free than shown, because files can share space on disk. A
-file can be in both of the last two groups, so do not add the groups up.
+file can be in more than one group, so do not add the groups up.
 
 ## Folders that cannot be read
 
