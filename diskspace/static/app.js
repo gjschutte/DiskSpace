@@ -346,9 +346,9 @@ async function showSuggestions(button) {
   openDetails("Suggestions", ...body);
 }
 
-function suggestionList({ groups, unchecked }) {
+function suggestionList({ scan, groups, unchecked }) {
   const parts = [make("p", "", groups.length
-    ? "DiskSpace never removes anything. You decide, and do it yourself. Click a suggestion to see what it is and how to remove it."
+    ? "Click a suggestion to see what it is and how to remove it. DiskSpace moves something to the Trash only when you confirm it, and never empties the Trash."
     : "Nothing stands out in this scan.")];
   if (groups.length) parts.push(make("p", "message", "Sizes are the most you can gain: sometimes less space comes free."));
   if (unchecked.length) {
@@ -361,12 +361,13 @@ function suggestionList({ groups, unchecked }) {
         "Quit that app, start DiskSpace again and measure the folder again.",
       ])));
   }
-  return [...parts, ...groups.map(suggestionGroup)];
+  return [...parts, ...groups.map((group) => suggestionGroup(group, scan))];
 }
 
-function suggestionGroup(group) {
+function suggestionGroup(group, scan) {
+  const entry = (item) => suggestion(item, scan);
   const title = make("h3", "", make("span", "name", group.title), make("span", "size", `up to ${bytes(group.size)}`));
-  const list = make("ul", "", ...group.items.slice(0, FIRST_SUGGESTIONS).map(suggestion));
+  const list = make("ul", "", ...group.items.slice(0, FIRST_SUGGESTIONS).map(entry));
   const body = [make("p", "message", group.about), list];
   const rest = group.items.slice(FIRST_SUGGESTIONS);
   const left = group.count - group.items.length;
@@ -375,7 +376,7 @@ function suggestionGroup(group) {
     const more = make("button", "", `Show all ${whole.format(group.items.length)}`);
     more.type = "button";
     more.addEventListener("click", () => {
-      const added = rest.map(suggestion);
+      const added = rest.map(entry);
       list.append(...added);
       more.replaceWith(...cut);
       added[0].querySelector("summary").focus();
@@ -389,7 +390,7 @@ function suggestionGroup(group) {
 
 const steps = (list) => make("ol", "steps", ...list.map((step) => make("li", "", step)));
 
-function suggestion(item) {
+function suggestion(item, scan) {
   const [className, label] = SAFETY[item.safety];
   let what = item.what;
   if (item.modified !== null) {
@@ -402,36 +403,66 @@ function suggestion(item) {
     make("h4", "", "If you remove it"), make("p", "", item.after),
     make("h4", "", "How to remove it"), steps(item.steps));
   if (item.command) entry.append(make("code", "", item.command));
-  entry.append(make("h4", "", "Where it is"), ...item.places.map(placeOf));
+  entry.append(make("h4", "", "Where it is"), ...item.places.map((place) => placeOf(place, scan)));
   if (item.morePlaces) entry.append(make("p", "message", `And ${whole.format(item.morePlaces)} more.`));
   return make("li", "suggestion", entry);
 }
 
-function placeOf(place) {
-  const where = make("p", "", place.where.join(" › "));
-  const show = make("button", "", "Show in map");
-  show.type = "button";
-  show.addEventListener("click", () => {
+function placeOf(place, scan) {
+  const button = (label, act) => {
+    const element = make("button", "", label);
+    element.type = "button";
+    element.addEventListener("click", () => act(element));
+    return element;
+  };
+  const message = make("p", "", "");
+  message.setAttribute("role", "status");
+  const say = (words) => { message.textContent = words; };
+  const act = (what) => ask(`/api/${what}`, { scan, place: place.id });
+
+  const finder = button("Show in Finder", async () => {
+    say("");
+    try { await act("show"); } catch (error) { say(error.message); }
+  });
+  const inMap = button("Show in map", () => {
     details.close();
     go(place.folder);
   });
-  const buttons = make("div", "row", show);
-  // With a line break in it, a name could run as a command when pasted in Terminal.
-  if (!/\p{Cc}/u.test(place.path)) {
-    const copy = make("button", "", "Copy location");
-    copy.type = "button";
-    copy.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(place.path);
-        copy.textContent = "Copied";
-        setTimeout(() => { copy.textContent = "Copy location"; }, 2000);
-      } catch {
-        where.replaceChildren("Copying did not work. Select this location and copy it yourself:", make("code", "", place.path));
-      }
+  const buttons = make("div", "row", finder, inMap);
+  const done = () => {
+    buttons.replaceChildren();
+    say("Moved to the Trash. The space comes free when you empty the Trash. Rescan to update the map.");
+  };
+  const normal = [finder, inMap];
+  if (place.trash) {
+    const trash = button("Move to Trash…", () => {
+      const cancel = button("Cancel", () => {
+        buttons.replaceChildren(...normal);
+        say("");
+        trash.focus();
+      });
+      const confirm = button("Move to Trash", async () => {
+        confirm.disabled = cancel.disabled = true;
+        say("Moving…");
+        try {
+          await act("trash");
+          place.moved = true;
+          done();
+        } catch (error) {
+          buttons.replaceChildren(...normal);
+          say(error.message);
+          trash.focus();
+        }
+      });
+      buttons.replaceChildren(confirm, cancel);
+      say(`Move “${place.where.at(-1)}” to the Trash?${place.length === null ? " Quit the app first." : ""}`);
+      cancel.focus();
     });
-    buttons.prepend(copy);
+    normal.push(trash);
+    buttons.append(trash);
   }
-  return make("div", "place", where, buttons);
+  if (place.moved) done();
+  return make("div", "place", make("p", "", place.where.join(" › ")), message, buttons);
 }
 
 function openDetails(title, ...body) {

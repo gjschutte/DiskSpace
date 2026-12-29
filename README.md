@@ -4,7 +4,8 @@ See what is taking up space on your Mac. Pick a folder and everything in it is
 shown as a block sized by the space it takes and coloured by type, with the ten
 biggest items listed beside it.
 
-DiskSpace only reads. It never moves, renames, deletes or opens your files.
+Measuring only reads: it never changes or opens your files. DiskSpace moves
+something to the Trash only when you ask for it in **Suggestions** and confirm it.
 
 ## Run it
 
@@ -42,9 +43,17 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 
 ## Suggestions
 
-Suggestions are advice: DiskSpace removes nothing itself. Click a suggestion to
-see what it is, what happens if you remove it, how to do that, and where it is.
-Each one has a label:
+Click a suggestion to see what it is, what happens if you remove it, how to do
+that, and where it is. **Show in Finder** opens Finder with the item selected.
+
+**Move to Trash** asks you to confirm, and then moves the item. DiskSpace never
+empties the Trash, so you can still take things out again. The button appears for
+files in your home folder and for temporary files from apps. It is not there for
+files on other drives, parts of macOS, device backups and everything for software
+developers: those have only written steps. DiskSpace refuses to move an item that
+changed after the scan, or the last copy it can find of a possible duplicate.
+
+Each suggestion has a label:
 
 - **Usually safe**: apps normally make it again. Still look inside first, because
   a few apps keep other things there too.

@@ -287,6 +287,22 @@ class SuggestTest(unittest.TestCase):
                     on_drive = item["places"][0]["path"].startswith("/Volumes/")
                     self.assertEqual("network drive" in item["after"], on_drive)
 
+    def test_what_may_go_to_the_trash(self):
+        caches = f"{HOME}/Library/Caches"
+        self.look(
+            (f"{HOME}/a/old.mov", 200, 900), ("/Volumes/USB/old.mov", 200, 900), (f"{HOME}/Downloads/x.dmg", 20, 90),
+            (f"{caches}/com.spotify.client/x", 20, 0), (f"{caches}/com.apple.bird/x", 20, 0), (f"{caches}/pylint/x", 20, 0),
+            (f"{HOME}/.Trash/x", 20, 0), (f"{HOME}/app/package.json", 0, 0), (f"{HOME}/app/node_modules/x", 20, 0), path="/",
+        )
+        places = [place for group in self.answer["groups"] for item in group["items"] for place in item["places"]]
+        self.assertEqual([place["id"] for place in places], list(range(len(places))))
+        self.assertEqual({place["path"] for place in places if place["trash"]},
+                         {f"{HOME}/a/old.mov", f"{HOME}/Downloads/x.dmg", f"{caches}/com.spotify.client"})
+        for group in self.answer["groups"]:
+            for item in group["items"]:
+                button = any("Move to Trash" in step for step in item["steps"])
+                self.assertEqual(button, any(place["trash"] for place in item["places"]), item["name"])
+
     def test_locations_are_readable(self):
         for path, where in (
             (HOME, ["films", "old.mov"]), ("/users/ME", ["films", "old.mov"]),
