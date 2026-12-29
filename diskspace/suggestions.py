@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from .filetypes import TYPES, is_bundle
+from .filetypes import is_bundle
 from .scanner import DENIED
 
 MB = 1_000_000
@@ -19,11 +19,14 @@ FORGOTTEN = 365 * DAY
 OLD_DOWNLOAD = 30 * DAY
 MOST_ITEMS = 100   # sent per group
 MOST_PLACES = 20   # sent per set of duplicates
-ARCHIVES = TYPES.index("archives")
+MOST_UNCHECKED = 10
+# Not every file of type "archives": virtual machine disks and writable disk
+# images can hold the only copy of someone's data.
+INSTALLERS = (".dmg", ".pkg", ".xip", ".iso", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar")
 
 REBUILD, TOOL, LOOK, DUPLICATE = range(4)
 GROUPS = (
-    ("Can be rebuilt", "Apps and tools make these again when they need them. That can take time or a download."),
+    ("Can be rebuilt", "Apps and tools normally make these again when they need them. That can take time or a download."),
     ("Clean up with their own tool", "Check what is inside first. Some of this cannot be brought back."),
     ("Worth a look", "Large or old files. An old date does not prove that a file is unused."),
     ("Possible duplicates", "Same length and same name, apart from endings such as “(1)” or “copy”. DiskSpace "
@@ -31,7 +34,8 @@ GROUPS = (
 )
 
 FINDER = "Delete it in Finder."
-CACHE = "Quit the app this belongs to, then delete the folder in Finder."
+CACHE = ("Look inside first: a few apps also keep data here that they cannot make again. "
+         "If it holds only temporary files, quit the app and delete the folder in Finder.")
 
 # Path inside the home folder, group, name, advice, command. Commands are fixed
 # text: they must never contain a name found on the disk.
@@ -42,6 +46,9 @@ KNOWN = (
     (".npm/_cacache", REBUILD, "npm cache", "Run this in Terminal.", "npm cache clean --force"),
     ("Library/Developer/Xcode/DerivedData", REBUILD, "Xcode build files",
      "Quit Xcode, then delete the folder in Finder.", None),
+    ("Library/Caches/JetBrains", TOOL, "JetBrains caches",
+     "Do not delete the folder: it also holds Local History, which can be the only copy of earlier work. "
+     "In the editor, choose File, then Invalidate Caches, and leave the Local History option off.", None),
     (".Trash", TOOL, "Trash", "Look through it, then empty the Trash in Finder. This cannot be undone.", None),
     ("Library/Application Support/MobileSync/Backup", TOOL, "iPhone and iPad backups",
      "Connect the device, select it in Finder and choose Manage Backups. A deleted backup cannot be brought back.", None),
@@ -67,15 +74,17 @@ SEALED = tuple(
     "fcpbundle logicx band lrlibrary lrdata lrcat-data cocatalog sparsebundle utm pvm vmwarevm vmbundle "
     "backupdb backup previous inprogress interrupted xcarchive xcodeproj pages numbers key rtfd dvdmedia".split()
 )
-SYSTEM_NAMES = {"Library", "System", "Applications", "private", "usr", "opt", "bin", "sbin"}
+SEALED_NAMES = {"photo booth library", "iphoto library"}  # the same, but without an extension
+PACKAGES = {"node_modules", "site-packages", "venv"}  # single files in here belong to installed packages
+SYSTEM_NAMES = {"library", "system", "applications", "private", "usr", "opt", "bin", "sbin"}  # at the top of a drive
 
 # What browsers and Finder (in English or Dutch) add to the name of a copy. A bare
 # number is left alone: "Part 1" and "Part 2" are usually different files.
 COPY_ENDING = re.compile(r"(?<=\S)(?: \(\d{1,2}\)| (?:copy|kopie)(?: \d{1,2})?)+(?=(?:\.\w+){0,2}$)", re.IGNORECASE)
 
 # Whose files a folder holds. Only personal files are judged by name, size or age.
-OUTSIDE, HOME_TOP, HOME, DOWNLOADS, DRIVE, CLAIMED = range(6)
-PERSONAL = {HOME_TOP, HOME, DOWNLOADS, DRIVE}
+OUTSIDE, HOME_TOP, HOME, DOWNLOADS, DRIVE_TOP, DRIVE, CLAIMED = range(7)
+PERSONAL = {HOME_TOP, HOME, DOWNLOADS, DRIVE_TOP, DRIVE}
 
 
 def suggest(tree, home=None, now=None):
@@ -99,20 +108,22 @@ def suggest(tree, home=None, now=None):
         for child in caches.folders:
             known.setdefault(child.id, (REBUILD, child.name, CACHE, None))
 
+    above = os.path.dirname(_plain(tree.path))
     starts = {}
     volumes, exact = _locate(tree, "/Volumes")
     if exact:
-        starts.update((drive.id, DRIVE) for drive in volumes.folders)
-    if os.path.dirname(tree.path) == "/Volumes":
-        starts[0] = DRIVE
+        starts.update((drive.id, DRIVE_TOP) for drive in volumes.folders)
+    if above == "/volumes":
+        starts[0] = DRIVE_TOP
     folder, exact = _locate(tree, home)
     if exact:
         starts[folder.id] = HOME_TOP
 
     copies = {}
+    denied = []
     areas = bytearray(len(tree.folders))
     for folder in tree.folders:  # parents first, so a claim reaches everything below
-        parent = areas[folder.parent.id] if folder.parent else _area_of(os.path.dirname(tree.path), home)
+        parent = areas[folder.parent.id] if folder.parent else _area_of(above, _plain(home))
         if parent == CLAIMED:
             areas[folder.id] = CLAIMED
             continue
@@ -123,9 +134,18 @@ def suggest(tree, home=None, now=None):
                 group, name, advice, command = rule
                 found[group].append((folder.size, name, None, advice, command, [(folder, None)]))
             continue
-        area = areas[folder.id] = starts.get(folder.id) or _step(parent, folder.name)
+        area = starts.get(folder.id) or _step(parent, folder.name)
+        if folder.name.lower() == "library" and parent in (HOME, DOWNLOADS, DRIVE):
+            area = OUTSIDE if _is_mac_library(folder) else parent
+        areas[folder.id] = area
         if area in PERSONAL:
+            if folder.state == DENIED:
+                denied.append(folder.name)
             _look_at_files(folder, area, now, found[LOOK], copies)
+
+    unchecked += denied[:MOST_UNCHECKED]
+    if len(denied) > MOST_UNCHECKED:
+        unchecked.append(f"{len(denied) - MOST_UNCHECKED} more")
 
     for (name, _), places in copies.items():
         if len(places) > 1:
@@ -140,16 +160,24 @@ def suggest(tree, home=None, now=None):
     }
 
 
+def _plain(path):
+    """A path to compare with: macOS ignores case, and shows its data volume in two places."""
+    path = path.casefold()
+    data = "/system/volumes/data"
+    return path[len(data):] or "/" if path == data or path.startswith(data + "/") else path
+
+
 def _locate(tree, path):
     """The folder at a path, or the last one on the way there, and whether it is exact."""
-    top = tree.path.rstrip("/") + "/"
-    if path == tree.path:
+    path, start = _plain(path), _plain(tree.path)
+    top = start.rstrip("/") + "/"
+    if path == start:
         return tree.folders[0], True
     if not path.startswith(top):
         return None, False
     folder = tree.folders[0]
     for name in path[len(top):].split("/"):
-        child = next((child for child in folder.folders if child.name == name), None)
+        child = next((child for child in folder.folders if child.name.casefold() == name), None)
         if not child:
             return folder, False
         folder = child
@@ -157,11 +185,11 @@ def _locate(tree, path):
 
 
 def _area_of(path, home):
-    """The area of a folder above the scan, worked out from its path alone."""
+    """The area of a folder above the scan, worked out from its plain path alone."""
     if path == home or path.startswith(home + "/"):
         area, names = HOME_TOP, path[len(home):].split("/")
-    elif path.startswith("/Volumes/"):
-        area, names = DRIVE, path.split("/")[3:]
+    elif path.startswith("/volumes/"):
+        area, names = DRIVE_TOP, path.split("/")[3:]
     else:
         return OUTSIDE
     for name in filter(None, names):
@@ -171,13 +199,23 @@ def _area_of(path, home):
 
 def _step(area, name):
     """The area of a folder called `name` inside a folder in `area`."""
-    if area == OUTSIDE or name.startswith(".") or is_bundle(name) or name.lower().endswith(SEALED):
+    name = name.lower()
+    if area == OUTSIDE or name.startswith(".") or is_bundle(name) or name.endswith(SEALED):
+        return OUTSIDE
+    if name in SEALED_NAMES or name in PACKAGES:
         return OUTSIDE
     if area == HOME_TOP:
-        return {"Library": OUTSIDE, "Downloads": DOWNLOADS}.get(name, HOME)
-    if area == DRIVE and name in SYSTEM_NAMES:
-        return OUTSIDE  # another Mac's disk, or a copy of one
+        return {"library": OUTSIDE, "downloads": DOWNLOADS}.get(name, HOME)
+    if area == DRIVE_TOP:
+        return OUTSIDE if name in SYSTEM_NAMES else DRIVE  # it may be another Mac's disk
+    if name == "library":
+        return OUTSIDE  # perhaps a copy of a home folder; suggest() looks inside when it can
     return area
+
+
+def _is_mac_library(folder):
+    """True for the Library of a copied home folder or system, not just any folder with that name."""
+    return any(child.name in ("Application Support", "Caches", "Preferences") for child in folder.folders)
 
 
 def _project_rule(folder):
@@ -205,7 +243,7 @@ def _look_at_files(folder, area, now, found, copies):
         length, modified = numbers[index * 3 + 1], numbers[index * 3 + 2]
         copies.setdefault((COPY_ENDING.sub("", name), length), []).append((size, folder, name))
         age = now - modified
-        if area == DOWNLOADS and age > OLD_DOWNLOAD and folder.type_of(name) == ARCHIVES:
+        if area == DOWNLOADS and age > OLD_DOWNLOAD and name.lower().endswith(INSTALLERS):
             advice = "An installer or archive in Downloads. If you have installed or unpacked it, delete it in Finder."
         elif size >= LARGE and age > FORGOTTEN:
             advice = "If you no longer need it, delete it in Finder, or move it to another drive."

@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 from diskspace.scanner import DENIED, Tree
-from diskspace.suggestions import DAY, DUPLICATE, GROUPS, LOOK, MB, MOST_ITEMS, REBUILD, TOOL, suggest
+from diskspace.suggestions import DAY, DUPLICATE, GROUPS, LOOK, MB, MOST_ITEMS, MOST_UNCHECKED, REBUILD, TOOL, suggest
 
 HOME = "/Users/me"
 NOW = 2_000_000_000
@@ -71,7 +71,8 @@ class SuggestTest(unittest.TestCase):
     def test_only_personal_files_are_judged(self):
         for place in (f"{HOME}/Library/x", f"{HOME}/.vscode/extensions/x", f"{HOME}/Tool.app/x",
                       f"{HOME}/Pictures/Photos Library.photoslibrary/originals", f"{HOME}/Film.fcpbundle/x",
-                      "/opt/x", "/Users/other/x", "/Volumes/Disk/Library/x", "/Volumes/Disk/2026-01-01.backup/x"):
+                      "/opt/x", "/Users/other/x", "/Volumes/Disk/Library/x", "/Volumes/Disk/private/x",
+                      f"{HOME}/Pictures/Photo Booth Library/Pictures", "/Volumes/Disk/2026-01-01.backup/x"):
             with self.subTest(place=place):
                 found = self.look(
                     (f"{place}/old.mov", 200, 900), (f"{place}/two/old.mov", 200, 900),
@@ -127,7 +128,47 @@ class SuggestTest(unittest.TestCase):
 
     def test_unreadable_places_are_named(self):
         self.look(denied=[f"{HOME}/.Trash", f"{HOME}/Library/Caches"])
-        self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "pip cache", "Trash", "App caches"])
+        self.assertEqual(self.answer["unchecked"], ["Homebrew downloads", "pip cache", "JetBrains caches", "Trash", "App caches"])
+
+    def test_unreadable_personal_folders_are_named(self):
+        self.look(denied=[f"{HOME}/Downloads", f"{HOME}/Documents", f"{HOME}/.hidden", f"{HOME}/Library/Mail"])
+        self.assertEqual(self.answer["unchecked"], ["Downloads", "Documents"])
+        self.look(denied=[f"{HOME}/{index}" for index in range(MOST_UNCHECKED + 2)])
+        self.assertEqual(len(self.answer["unchecked"]), MOST_UNCHECKED + 1)
+        self.assertEqual(self.answer["unchecked"][-1], "2 more")
+
+    def test_jetbrains_history_is_not_called_rebuildable(self):
+        found = self.look((f"{HOME}/Library/Caches/JetBrains/PyCharm/LocalHistory/x", 50, 0))
+        self.assertEqual((found[REBUILD], found[TOOL]), ([], [("JetBrains caches", 50)]))
+
+    def test_virtual_machines_are_not_installers(self):
+        files = [(f"{HOME}/Downloads/x.{ending}", 20, 90) for ending in ("qcow2", "vmdk", "vdi", "sparseimage", "jar")]
+        self.assertEqual(self.look(*files)[LOOK], [])
+        self.assertEqual(self.look((f"{HOME}/Downloads/X.DMG", 20, 90))[LOOK], [("X.DMG", 20)])
+
+    def test_scans_inside_installed_packages(self):
+        for path in ("node_modules", "node_modules/a", "venv/lib", "env/lib/site-packages"):
+            with self.subTest(path=path):
+                path = f"{HOME}/app/{path}"
+                files = [(f"{path}/{name}/big.node", 200, 900) for name in "ab"]
+                self.assertEqual(self.look(*files, path=path), [[], [], [], []])
+
+    def test_paths_typed_in_another_way(self):
+        for path in ("/users/ME/downloads", "/System/Volumes/Data/Users/me/Downloads", "/system/volumes/data/users/me/downloads"):
+            with self.subTest(path=path):
+                self.assertEqual(self.look((f"{path}/old.dmg", 20, 90), path=path)[LOOK], [("old.dmg", 20)])
+        found = self.look(("/users/me/Library/Caches/app/x", 20, 0), ("/users/me/old.mov", 200, 900), path="/users/me")
+        self.assertEqual((found[REBUILD], found[LOOK]), ([("app", 20)], [("old.mov", 200)]))
+
+    def test_system_names_deeper_on_a_drive_are_personal(self):
+        for name in ("private", "bin", "System", "Library"):
+            with self.subTest(name=name):
+                old = (f"/Volumes/USB/films/{name}/old.mov", 200, 900)
+                self.assertEqual(self.look(old, path="/Volumes/USB")[LOOK], [("old.mov", 200)])
+        for top in ("/Volumes/USB/Users/me", "/Volumes/USB/copy", f"{HOME}/copy"):
+            with self.subTest(top=top):
+                files = (f"{top}/Library/old.mov", 200, 900), (f"{top}/Library/Preferences/x", 0, 0)
+                self.assertEqual(self.look(*files, path="/")[LOOK], [])
 
     def test_commands_never_contain_names_from_the_disk(self):
         odd = "$(rm -rf x)"

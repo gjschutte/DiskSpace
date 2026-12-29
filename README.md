@@ -45,10 +45,12 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 Suggestions are advice: DiskSpace removes nothing itself. Click a location to
 see it in the map. There are four groups:
 
-- **Can be rebuilt**: app caches, package caches, Xcode build files, and
-  `node_modules`, `.venv` and Rust `target` folders in your projects.
+- **Can be rebuilt**: app caches (look inside first), package caches, Xcode
+  build files, and `node_modules`, `.venv` and Rust `target` folders in your
+  projects.
 - **Clean up with their own tool**: the Trash, iPhone and iPad backups, iOS
-  simulators, Xcode archives and device support, and Docker data.
+  simulators, Xcode archives and device support, JetBrains caches and
+  Docker data.
 - **Worth a look**: installers and archives in Downloads older than 30 days, and
   files of 100 MB or more that were not modified for a year.
 - **Possible duplicates**: files with the same length and the same name, apart
@@ -57,9 +59,12 @@ see it in the map. There are four groups:
 
 Finds under 10 MB are left out. Large files and duplicates are looked for only
 in your home folder and on drives you scan, and never in `~/Library`, hidden
-folders, apps, or packages such as a Photos library. Less space may come free
-than shown, because files can share space on disk. A file can be in both of the
-last two groups, so do not add the groups up.
+folders, apps, installed code packages, or packages such as a Photos library. On
+other drives, system folders at the top, such as `System` and `private`, are left
+out too. Folders that could not be read are named in the list.
+
+Less space may come free than shown, because files can share space on disk. A
+file can be in both of the last two groups, so do not add the groups up.
 
 ## Folders that cannot be read
 
