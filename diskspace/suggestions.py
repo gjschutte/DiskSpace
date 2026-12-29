@@ -9,7 +9,7 @@ import re
 import time
 
 from .filetypes import TYPES, file_type
-from .scanner import DENIED
+from .scanner import DENIED, TOOL_MARKERS
 
 MB = 1_000_000
 DAY = 24 * 60 * 60
@@ -127,12 +127,13 @@ def suggest(tree, home=None, now=None):
     if exact:
         starts[folder.id] = HOME_TOP
 
+    area_above = OUTSIDE if tree.inside_tool else _area_of(above, _plain(home))
     copies = {}
     denied, partly = [], []  # names of personal folders, and of suggestions, that could not be read
     claims = {}
     areas = bytearray(len(tree.folders))
     for folder in tree.folders:  # parents first, so a claim reaches everything below
-        parent = areas[folder.parent.id] if folder.parent else _area_of(above, _plain(home))
+        parent = areas[folder.parent.id] if folder.parent else area_above
         if parent == CLAIMED:
             areas[folder.id] = CLAIMED
             if folder.state == DENIED:
@@ -151,8 +152,8 @@ def suggest(tree, home=None, now=None):
         area = starts.get(folder.id) or _step(parent, folder.name)
         if folder.name.lower() == "library" and parent in (HOME, DOWNLOADS, DRIVE):
             area = OUTSIDE if _is_mac_library(folder) else parent
-        if any(child.name == "conda-meta" for child in folder.folders):
-            area = OUTSIDE  # an installed conda environment
+        if _has_tool_marker(folder):
+            area = OUTSIDE
         areas[folder.id] = area
         if area in PERSONAL:
             if folder.state == DENIED:
@@ -245,6 +246,11 @@ def _step(area, name):
     if name == "library":
         return OUTSIDE  # perhaps a copy of a home folder; suggest() looks inside when it can
     return area
+
+
+def _has_tool_marker(folder):
+    return (any(marker in folder.names for marker in TOOL_MARKERS)
+            or any(child.name in TOOL_MARKERS for child in folder.folders))
 
 
 def _is_mac_library(folder):

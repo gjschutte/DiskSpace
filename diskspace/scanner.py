@@ -13,6 +13,10 @@ from .filetypes import APPS, OTHER, TYPES, file_type, is_bundle
 
 SF_DATALESS = 0x40000000  # macOS: contents live in iCloud and are not on this disk
 
+# Found at the top of a conda environment, a build or cache folder, and a Python
+# environment: everything below belongs to a tool.
+TOOL_MARKERS = ("conda-meta", "CACHEDIR.TAG", "pyvenv.cfg")
+
 # Why a folder's contents are missing from the results.
 READ, DENIED, IN_CLOUD, OTHER_DRIVE = "ok", "denied", "cloud", "drive"
 
@@ -44,6 +48,19 @@ class Folder:
         return APPS if self.in_bundle else file_type(name)
 
 
+def _is_inside_tool(path):
+    """Whether a folder above this one has one of TOOL_MARKERS. Looks, but opens nothing."""
+    while (above := os.path.dirname(path)) != path:
+        for marker in TOOL_MARKERS:
+            try:
+                os.stat(os.path.join(above, marker))
+                return True
+            except OSError:
+                pass
+        path = above
+    return False
+
+
 class Tree:
     """The finished result of one scan."""
 
@@ -55,6 +72,7 @@ class Tree:
         self.unreadable = 0
         self.in_cloud = 0
         self.other_drives = 0
+        self.inside_tool = False  # the scan started below a folder with one of TOOL_MARKERS
         self.suggestions = None  # worked out when first asked for
 
     def add(self, name, parent=None):
@@ -188,6 +206,7 @@ class Scanner:
 
     def _walk(self, scan_id, path):
         tree = Tree(scan_id, path)
+        tree.inside_tool = _is_inside_tool(path)
         root = tree.add(os.path.basename(path) or path)
         info = os.stat(path)
         drives = {info.st_dev}

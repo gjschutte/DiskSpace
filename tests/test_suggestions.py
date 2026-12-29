@@ -142,6 +142,13 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(self.look(old)[LOOK], [("old.zip", 200)])
         self.assertEqual(self.look(old, (f"{HOME}/tools/env/conda-meta/history", 0, 0))[LOOK], [])
 
+    def test_scans_inside_a_tool_folder(self):
+        path = f"{HOME}/app/target/debug"
+        tree = build([(f"{path}/a.zip", 200, 900), (f"{path}/in/a.zip", 200, 900)], path=path)
+        self.assertEqual(len(suggest(tree, HOME, NOW)["groups"]), 2)
+        tree.inside_tool = True
+        self.assertEqual(suggest(tree, HOME, NOW)["groups"], [])
+
     def test_folder_with_a_version_number_is_not_a_document(self):
         self.assertEqual(self.look((f"{HOME}/films v1.2/old.mov", 200, 900))[LOOK], [("old.mov", 200)])
 

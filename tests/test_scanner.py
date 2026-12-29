@@ -88,6 +88,21 @@ class ScannerTest(unittest.TestCase):
         self.assertEqual(view["path"], str(self.root / "in/deep"))
         self.assertEqual([step["name"] for step in view["trail"]], [self.root.name, "in", "deep"])
 
+    def test_a_scan_inside_a_tool_folder_is_noticed(self):
+        self.write("env/share/deep/a.zip", 10)
+        deep = self.root / "env/share/deep"
+        self.assertFalse(scan(deep).tree.inside_tool)
+        for marker in ("pyvenv.cfg", "CACHEDIR.TAG", "conda-meta"):
+            with self.subTest(marker=marker):
+                path = self.root / "env" / marker
+                if marker == "conda-meta":
+                    path.mkdir()
+                else:
+                    path.write_text("")
+                self.assertTrue(scan(deep).tree.inside_tool)
+                self.assertFalse(scan(self.root / "env").tree.inside_tool)
+                path.rmdir() if path.is_dir() else path.unlink()
+
     def test_symlinks_are_not_followed(self):
         self.write("real/big.bin", 100_000)
         (self.root / "loop").symlink_to(self.root)

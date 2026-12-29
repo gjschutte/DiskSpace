@@ -61,7 +61,8 @@ Finds under 10 MB are left out. Large files and duplicates are looked for only
 in your home folder and on drives you scan, and only among video, images, audio,
 documents and archives. These places are left out:
 
-- `~/Library`, hidden folders and installed code packages
+- `~/Library`, hidden folders, installed code packages, and environments and
+  build folders made by tools such as conda and Rust
 - any folder with an extension in its name, such as `Photos Library.photoslibrary`
   or `Work.dtBase2`, because it may be a single document
 - on other drives, system folders at the top, such as `System` and `Windows`
