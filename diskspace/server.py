@@ -1,4 +1,4 @@
-"""The local web server: the page, and a few read-only questions it can ask."""
+"""The local web server: the page, the questions it can ask, and the few things it can do."""
 
 import hmac
 import json
@@ -9,8 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from .actions import ActionError, LastCopy, move_to_trash, show_in_finder
 from .scanner import ScanError, Scanner
-from .suggestions import suggest
+from .suggestions import find_place, mark_moved, suggest
 
 STATIC = Path(__file__).parent / "static"
 PAGES = {
@@ -50,6 +51,7 @@ class Server(ThreadingHTTPServer):
         self.scanner = Scanner()
         self.token = secrets.token_urlsafe(24)
         self.dialog = threading.Lock()
+        self.trash = threading.Lock()  # one at a time, or two copies could each count on the other
         self.hosts = {f"127.0.0.1:{self.server_port}", f"localhost:{self.server_port}"}
         # After "#" so that the token is never sent as part of a page address.
         self.url = f"http://127.0.0.1:{self.server_port}/#{self.token}"
@@ -90,6 +92,10 @@ class Handler(BaseHTTPRequestHandler):
             self._pick()
         elif self.path == "/api/scan":
             self._scan()
+        elif self.path == "/api/show":
+            self._act(self._show)
+        elif self.path == "/api/trash":
+            self._act(self._trash)
         elif self.path == "/api/cancel":
             self.server.scanner.cancel()
             self._json(200, {})
@@ -109,10 +115,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _scan(self):
         try:
-            length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length <= MAX_BODY:
-                raise ValueError
-            path = json.loads(self.rfile.read(length))["path"]
+            path = self._body()["path"]
             if not isinstance(path, str):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
@@ -124,6 +127,44 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, str(error))
         else:
             self._json(200, {})
+
+    def _act(self, action):
+        """Do something with one place of a suggestion. The page sends its id, never a path."""
+        try:
+            body = self._body()
+            scan, number = body["scan"], body["place"]
+            if type(scan) is not int or type(number) is not int:
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            self._error(400, "That request could not be read.")
+            return
+        tree = self.server.scanner.tree
+        found = tree and tree.scan_id == scan and tree.suggestions and find_place(tree.suggestions, number)
+        if not found:
+            self._error(404, "That suggestion is not in the latest scan.")
+            return
+        try:
+            action(tree, *found, body)
+        except LastCopy as error:
+            self._json(409, {"error": str(error), "lastCopy": True})
+        except ActionError as error:
+            self._error(409, str(error))
+        else:
+            self._json(200, {})
+
+    def _show(self, tree, item, place, body):
+        show_in_finder(place["path"])
+
+    def _trash(self, tree, item, place, body):
+        with self.server.trash:
+            move_to_trash(item, place, last_copy=body.get("lastCopy") is True)
+            mark_moved(tree.suggestions, place["path"])
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if not 0 < length <= MAX_BODY:
+            raise ValueError
+        return json.loads(self.rfile.read(length))
 
     def _folder(self, query):
         found = self._find(query, "id")

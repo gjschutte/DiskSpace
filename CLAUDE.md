@@ -17,7 +17,8 @@ The tests cover only the Python side; check changes to `diskspace/static/` in a 
 
 ## Rules the code depends on
 
-- **Read-only.** The app never opens, moves or changes the files it measures; the scanner uses only `scandir` and `stat`. `test_scan_changes_nothing` guards this.
+- **Scanning is read-only.** The app never opens or changes the files it measures; the scanner uses only `scandir` and `stat`. `test_scan_changes_nothing` guards this.
+- **`actions.py` is the only code that changes the disk**, and all it does is move one item to the Trash after the user confirms it. Never delete, empty the Trash or run the developer commands. The page sends a scan id and a place id, never a path. Only places marked `trash` by `suggestions.py` qualify (not other drives, parts of macOS or the `DEVELOPER` group), and `move_to_trash()` checks again that it is on the home drive and unchanged (for a folder: only that it is still there). Another copy counts only if it is a different file that is not reached through a link. The last copy of a file never goes from a set of duplicates, and from another group only after a second confirmation (`LastCopy`). Tests must never use the real Trash: patch `actions._run`.
 - **Never list an iCloud folder that is not downloaded** (`SF_DATALESS`): listing it makes macOS download it.
 - **File names are untrusted.** The page inserts them as text (`make()` / `append`), never as HTML.
 - **The server is private.** It binds to 127.0.0.1, checks the `Host` header on every request, and requires `X-Token` on every `/api/` call. The token travels in the URL fragment, which `app.js` moves to `sessionStorage`; it must not appear in served pages.
@@ -29,6 +30,7 @@ The tests cover only the Python side; check changes to `diskspace/static/` in a 
 2. The scan builds a `Tree` in memory. `Scanner.tree` is replaced only when a scan finishes, so a cancelled or failed scan leaves the previous result in place.
 3. The page fetches one folder at a time with `/api/folder?scan=<scan id>&id=<folder id>`, answered by `Tree.describe()`. An old scan id gives a 404.
 4. `/api/suggestions?scan=<scan id>` returns advice for the whole scan. `suggest()` in `suggestions.py` works it out from the finished `Tree` on the first request, and the result is kept in `Tree.suggestions`.
+5. `POST /api/show` selects a place from that result in Finder, and `POST /api/trash` moves it to the Trash and marks it `moved`. The tree itself stays a snapshot until the next scan.
 
 Details that span files or are easy to break:
 

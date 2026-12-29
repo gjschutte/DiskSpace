@@ -1,11 +1,13 @@
 import http.client
 import json
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from diskspace import actions, suggestions
 from diskspace import server as server_module
 from diskspace.server import create_server
 
@@ -56,9 +58,61 @@ class ServerTest(unittest.TestCase):
         for query in ("", "?scan=x"):
             self.assertEqual(self.ask("GET", f"/api/suggestions{query}")[0], 400)
 
+    def test_move_to_trash(self):
+        home = self.root.resolve()
+        (home / "Downloads").mkdir()
+        old = home / "Downloads" / "old.zip"
+        copy = home / "in" / "old.zip"
+        for path in (old, copy):
+            path.write_bytes(b"x" * 20_000)
+            os.utime(path, (1_000_000_000, 1_000_000_000))
+        moved = []
+
+        def run(*command):
+            moved.append(command[-1])
+            os.remove(command[-1])
+            return True
+
+        with mock.patch.dict(os.environ, HOME=str(home)), mock.patch.object(suggestions, "MIN_SIZE", 10_000), \
+                mock.patch.object(actions, "_run", side_effect=run):
+            self.ask("POST", "/api/scan", {"path": str(home)})
+            self.server.scanner.wait(10)
+            scan = self.server.scanner.tree.scan_id
+            self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": 0})[0], 404)  # nothing suggested yet
+
+            def places():
+                groups = json.loads(self.ask("GET", f"/api/suggestions?scan={scan}")[1])["groups"]
+                return [place for group in groups for item in group["items"] for place in item["places"]]
+
+            single = places()[0]
+            pair = {place["path"]: place["id"] for place in places()[1:]}
+            self.assertEqual((single["path"], set(pair)), (str(old), {str(old), str(copy)}))
+            for body, code in (({"scan": scan + 1, "place": 0}, 404), ({"scan": scan, "place": 99}, 404),
+                               ({"scan": scan, "place": -1}, 404), ({"scan": scan, "place": "0"}, 400),
+                               ({"scan": scan, "path": str(old)}, 400), ([], 400)):
+                self.assertEqual(self.ask("POST", "/api/trash", body)[0], code, body)
+            self.assertEqual(moved, [])
+            self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": pair[str(old)]})[0], 200)
+            self.assertEqual(moved, [str(old)])
+            self.assertEqual([place["path"] for place in places() if place["moved"]], [str(old)] * 2)
+            self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": pair[str(copy)]})[0], 409)
+            self.assertTrue(copy.exists())
+
+            # The same file in another group: only after a second yes.
+            old.write_bytes(copy.read_bytes())
+            os.utime(old, (1_000_000_000, 1_000_000_000))
+            os.remove(copy)
+            code, body = self.ask("POST", "/api/trash", {"scan": scan, "place": single["id"]})
+            self.assertEqual((code, json.loads(body)["lastCopy"]), (409, True))
+            self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": single["id"], "lastCopy": "yes"})[0], 409)
+            self.assertTrue(old.exists())
+            self.assertEqual(self.ask("POST", "/api/trash", {"scan": scan, "place": single["id"], "lastCopy": True})[0], 200)
+            self.assertFalse(old.exists())
+
     def test_token_is_required(self):
         for method, path in (("GET", "/api/status"), ("GET", "/api/folder?scan=1&id=0"),
                              ("GET", "/api/suggestions?scan=1"),
+                             ("POST", "/api/show"), ("POST", "/api/trash"),
                              ("POST", "/api/scan"), ("POST", "/api/pick"), ("POST", "/api/cancel")):
             self.assertEqual(self.ask(method, path, X_Token="wrong")[0], 403, path)
 

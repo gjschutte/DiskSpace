@@ -287,6 +287,29 @@ class SuggestTest(unittest.TestCase):
                     on_drive = item["places"][0]["path"].startswith("/Volumes/")
                     self.assertEqual("network drive" in item["after"], on_drive)
 
+    def test_what_may_go_to_the_trash(self):
+        caches = f"{HOME}/Library/Caches"
+        self.look(
+            (f"{HOME}/a/old.mov", 200, 900), ("/Volumes/USB/old.mov", 200, 900), (f"{HOME}/Downloads/x.dmg", 20, 90),
+            (f"{caches}/com.spotify.client/x", 20, 0), (f"{caches}/com.apple.bird/x", 20, 0), (f"{caches}/pylint/x", 20, 0),
+            (f"{HOME}/.Trash/x", 20, 0), (f"{HOME}/app/package.json", 0, 0), (f"{HOME}/app/node_modules/x", 20, 0), path="/",
+        )
+        places = [place for group in self.answer["groups"] for item in group["items"] for place in item["places"]]
+        self.assertEqual([place["id"] for place in places], list(range(len(places))))
+        self.assertEqual({place["path"] for place in places if place["trash"]},
+                         {f"{HOME}/a/old.mov", f"{HOME}/Downloads/x.dmg", f"{caches}/com.spotify.client"})
+        for group in self.answer["groups"]:
+            for item in group["items"]:
+                button = any("Move to Trash" in step for step in item["steps"])
+                self.assertEqual(button, any(place["trash"] for place in item["places"]), item["name"])
+
+    def test_single_files_know_their_copies(self):
+        self.look((f"{HOME}/old.mov", 200, 900), (f"{HOME}/a/old (1).mov", 200, 3), (f"{HOME}/other.mov", 200, 900))
+        items = {item["name"]: item["places"] for item in self.answer["groups"][0]["items"]}
+        self.assertEqual([copy["path"] for copy in items["old.mov"][0]["copies"]], [f"{HOME}/a/old (1).mov"])
+        self.assertEqual(items["other.mov"][0]["copies"], [])
+        self.assertEqual([place["copies"] for place in self.answer["groups"][1]["items"][0]["places"]], [[], []])
+
     def test_locations_are_readable(self):
         for path, where in (
             (HOME, ["films", "old.mov"]), ("/users/ME", ["films", "old.mov"]),

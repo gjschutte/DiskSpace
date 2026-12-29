@@ -232,7 +232,8 @@ dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 #details-body code { display: block; margin-top: 4px; padding: 6px 8px; border-radius: 4px; background: var(--hover); overflow-wrap: anywhere; user-select: all; }
 .place + .place { margin-top: 10px; }
 .place p { overflow-wrap: anywhere; }
-.place .row { margin-top: 4px; }
+.place .row { flex-wrap: wrap; margin-top: 4px; }
+.place [role=status] { font-weight: 650; }
 
 @media (max-width: 820px) {
   #results { height: auto; min-height: 100dvh; }
