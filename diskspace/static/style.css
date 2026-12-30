@@ -180,6 +180,9 @@ span.crumb { font-weight: 650; }
 #legend .size { color: var(--quiet); }
 .swatch { flex: none; width: 11px; height: 11px; border-radius: 2px; background: linear-gradient(135deg, var(--colour), var(--colour-2)); }
 
+.advice h3 { margin-top: 18px; font-size: 15px; }
+.advice > .message { margin-top: 4px; }
+
 .find { display: flex; flex-wrap: wrap; gap: 10px; padding: 2px; }
 .find label { display: grid; gap: 3px; color: var(--quiet); font-size: 12px; }
 .find label:first-child { flex: 1 1 200px; }

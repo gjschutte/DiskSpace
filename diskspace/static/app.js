@@ -391,7 +391,33 @@ function showFile(item, parent, found = false) {
       await ask("/api/reveal", { scan, folder: parent.folder, name: item.name });
     } catch (error) { message.textContent = error.message; }
   });
-  openDetails(item.name, list, make("div", "row", finder, ...(found ? [mapButton(parent.folder)] : []), message));
+  const advice = make("section", "advice");
+  openDetails(item.name, list, make("div", "row", finder, ...(found ? [mapButton(parent.folder)] : []), message), advice);
+  showAdvice(advice, join(parent.path, item.name), scan);
+}
+
+// Adds the suggestions a file belongs to: its own, or that of a folder it is in.
+async function showAdvice(section, path, scan) {
+  const waiting = make("p", "message", "Looking for suggestions…");
+  waiting.setAttribute("role", "status");
+  section.append(waiting);
+  let groups;
+  try {
+    ({ groups } = await ask(`/api/suggestions?scan=${scan}`));
+  } catch (error) {
+    waiting.textContent = error.message;
+    return;
+  }
+  const parts = groups.flatMap((group) => group.items.flatMap((item) => {
+    const inside = item.places.some((place) => place.length === null && path.startsWith(`${place.path}/`));
+    if (!inside && !item.places.some((place) => place.path === path)) return [];
+    return [make("h3", "", `Suggestion: ${group.title.toLowerCase()}`),
+      ...(inside ? [make("p", "message", "This file is part of a folder with a suggestion. The advice is about the whole folder, not just this file.")] : []),
+      make("ul", "", suggestion(item, scan))];
+  }));
+  section.replaceChildren(...parts);
+  const first = section.querySelector("details");
+  if (first) first.open = true;
 }
 
 const hiddenTitle = () => `${bytes(view.hidden)} more is in use on this drive`;
