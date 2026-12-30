@@ -11,7 +11,11 @@
 
 <main id="start" class="centre" hidden>
   <h1>What is taking up space?</h1>
-  <p>Choose a folder to measure. Measuring changes nothing on your Mac.</p>
+  <p>Choose a drive or folder to measure. Measuring changes nothing on your Mac.</p>
+  <section id="drives" aria-labelledby="drives-title" hidden>
+    <h2 id="drives-title">Drives</h2>
+    <ul id="drive-list"></ul>
+  </section>
   <button type="button" class="primary" data-act="pick">Choose folder…</button>
   <form id="path-form">
     <label for="path">Or enter a path</label>

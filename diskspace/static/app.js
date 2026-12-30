@@ -26,6 +26,7 @@ let small = [];        // its items without a block of their own
 let drawn = null;      // the folder the map last showed
 let status = {};
 let request = 0;       // ignores answers that arrive after a newer request
+let driveRequest = 0;  // the same, for the list of drives
 
 const token = takeToken();
 
@@ -483,6 +484,31 @@ function showStart(message = "") {
   show("start");
   $("start-message").textContent = message;
   $("back-to-results").hidden = !status.scan;
+  loadDrives();
+}
+
+async function loadDrives() {
+  const mine = ++driveRequest;
+  let drives = [];
+  try { ({ drives } = await ask("/api/drives")); } catch { /* choosing a folder still works */ }
+  if (mine !== driveRequest) return;
+  $("drives").hidden = !drives.length;
+  $("drive-list").replaceChildren(...drives.map((drive) => make("li", "", driveButton(drive))));
+}
+
+function driveButton({ name, path, network, total, used, free }) {
+  const known = total !== null;
+  const button = make("button", "drive", make("span", "title", make("span", "name", name),
+    make("span", "size", known ? `${bytes(free)} free of ${bytes(total)}` : "Not answering")));
+  button.type = "button";
+  if (known) {
+    const part = make("i");
+    part.style.width = `${total ? (used / total) * 100 : 0}%`;
+    button.append(make("span", "used", part));
+  }
+  if (network) button.append(make("span", "message", "Network drive, can take a while"));
+  button.addEventListener("click", () => scan(path));
+  return button;
 }
 
 async function refresh() {

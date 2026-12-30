@@ -32,6 +32,8 @@ The tests cover only the Python side; check changes to `diskspace/static/` in a 
 4. `/api/suggestions?scan=<scan id>` returns advice for the whole scan. `suggest()` in `suggestions.py` works it out from the finished `Tree` on the first request, and the result is kept in `Tree.suggestions`.
 5. `POST /api/show` selects a place from that result in Finder, and `POST /api/trash` moves it to the Trash and marks it `moved`. The tree itself stays a snapshot until the next scan.
 
+The start screen also asks `/api/drives`: `list_drives()` in `drives.py` reads `/sbin/mount` and the free space of each drive, with one short deadline because a sleeping network drive can block forever.
+
 Details that span files or are easy to break:
 
 - **Types are sent as positions, not names.** The order of `TYPES` in `filetypes.py` must match `TYPES` in `app.js`. The CSS has a colour pair (`--video`, `--video-2`) and a `t-<name>` class for each type.

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .actions import ActionError, LastCopy, move_to_trash, show_in_finder
+from .drives import list_drives
 from .scanner import ScanError, Scanner
 from .suggestions import find_place, mark_moved, suggest
 
@@ -77,6 +78,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         elif url.path == "/api/status":
             self._json(200, self.server.scanner.status())
+        elif url.path == "/api/drives":
+            self._json(200, {"drives": list_drives()})
         elif url.path == "/api/folder":
             self._folder(parse_qs(url.query))
         elif url.path == "/api/suggestions":
