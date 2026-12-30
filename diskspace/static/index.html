@@ -51,8 +51,12 @@
       <div class="summary">
         <h1 id="total"></h1>
         <p id="facts"></p>
+        <div class="modes" role="group" aria-label="View">
+          <button type="button" data-act="blocks">Blocks</button>
+          <button type="button" data-act="rings">Rings</button>
+        </div>
       </div>
-      <div id="map" role="group" aria-label="Blocks sized by space. Use the arrow keys to move between them."></div>
+      <div id="map" role="group"></div>
       <div class="below">
         <ul id="legend" aria-label="Types in this folder"></ul>
         <button type="button" id="smaller" class="plain" hidden></button>

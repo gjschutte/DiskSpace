@@ -17,6 +17,11 @@ SF_DATALESS = 0x40000000  # macOS: contents live in iCloud and are not on this d
 # environment: everything below belongs to a tool.
 TOOL_MARKERS = ("conda-meta", "CACHEDIR.TAG", "pyvenv.cfg")
 
+# The ring view shows this many levels at once, and in them only what takes at least
+# this share of the folder on screen. RING_SHARE must match app.js.
+RINGS = 5
+RING_SHARE = 0.003
+
 # Why a folder's contents are missing from the results.
 READ, DENIED, IN_CLOUD, OTHER_DRIVE = "ok", "denied", "cloud", "drive"
 
@@ -103,25 +108,38 @@ class Tree:
     def path_of(self, folder):
         return os.path.join(self.path, *(step.name for step in self.trail(folder)[1:]))
 
-    def describe(self, folder_id):
-        """Everything directly inside one folder, biggest first."""
-        folder = self.folders[folder_id]
+    def _items(self, folder, smallest, least, rings):
+        """What is directly inside a folder and at least `smallest`, biggest first.
+
+        Folders in it also list what they hold, `rings` levels deep and at least `least`.
+        """
         items = [
             {
                 "folder": child.id, "name": child.name, "size": child.size, "files": child.files,
                 "mix": child.mix, "state": child.state,
                 "type": child.mix.index(max(child.mix)) if child.size else OTHER,
+                "inside": self._items(child, least, least, rings - 1) if rings and child.size >= least else [],
             }
-            for child in folder.folders
+            for child in folder.folders if child.size >= smallest
         ]
         numbers = folder.numbers
         for index, name in enumerate(folder.names):
-            size, length, modified = numbers[index * 3:index * 3 + 3]
+            size = max(numbers[index * 3], 0)
+            if size < smallest:
+                continue
             items.append({
-                "name": name, "size": max(size, 0), "length": length, "modified": modified,
-                "type": folder.type_of(name), "counted": size >= 0,
+                "name": name, "size": size, "length": numbers[index * 3 + 1], "modified": numbers[index * 3 + 2],
+                "type": folder.type_of(name), "counted": numbers[index * 3] >= 0,
             })
         items.sort(key=lambda item: (-item["size"], item["name"].lower()))
+        return items
+
+    def describe(self, folder_id):
+        """Everything directly inside one folder, biggest first."""
+        folder = self.folders[folder_id]
+        # An empty folder has nothing to draw, and no limit to stop at.
+        least = max(folder.size * RING_SHARE, 1)
+        items = self._items(folder, 0, least, RINGS - 1)
 
         return {
             "scan": self.scan_id, "folder": folder.id, "state": folder.state,

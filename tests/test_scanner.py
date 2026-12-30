@@ -65,6 +65,37 @@ class ScannerTest(unittest.TestCase):
     def look(self):
         return scan(self.root).tree.describe(0)
 
+    def test_folders_list_what_is_inside(self):
+        self.write("a/b/c/d/e/deep.bin", 4_000_000)
+        self.write("a/medium.bin", 1_000_000)
+        self.write("a/tiny.bin", 4_096)
+        (self.root / "empty").mkdir()
+        view = self.look()
+        items, names = view["items"], []
+        self.assertEqual([item["name"] for item in items], ["a", "empty"])
+        self.assertEqual(items[1]["inside"], [])
+        self.assertEqual([item["name"] for item in items[0]["inside"]], ["b", "medium.bin"])  # not tiny.bin
+        file = items[0]["inside"][1]
+        self.assertEqual((file["length"], file["counted"]), (1_000_000, True))
+        while items:
+            names.append(items[0]["name"])
+            items = items[0].get("inside")
+        self.assertEqual(names, ["a", "b", "c", "d", "e"])  # five rings, so not deep.bin
+
+    def test_ring_limits_match_the_page(self):
+        script = (STATIC / "app.js").read_text()
+        for name in ("RINGS", "RING_SHARE"):
+            sent = re.search(rf"const {name} = ([\d.]+);", script)[1]
+            self.assertEqual(float(sent), getattr(scanner_module, name))
+
+    def test_unread_folder_has_nothing_inside(self):
+        self.write("locked/a.bin", 100_000)
+        locked = self.root / "locked"
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        item = self.look()["items"][0]
+        self.assertEqual((item["state"], item["inside"]), (DENIED, []))
+
     def test_sizes_totals_order_and_types(self):
         files = [self.write("a.mp4", 90_000), self.write("in/b.jpg", 200_000),
                  self.write("in/deep/c.py", 50_000)]

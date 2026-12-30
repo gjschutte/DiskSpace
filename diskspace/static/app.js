@@ -14,6 +14,8 @@ const STATES = {
 const SAFETY = [["safe", "Usually safe"], ["check", "Check first"], ["final", "Cannot be undone"]];
 const GAP = 2;
 const MIN_AREA = 380; // smaller blocks, in square pixels, are too fiddly to click
+const RINGS = 5;           // same as in scanner.py
+const RING_SHARE = 0.003;  // same as in scanner.py
 const LIST_STEP = 200;
 const FIRST_SUGGESTIONS = 5; // shown per group before "Show all"
 
@@ -27,6 +29,7 @@ let drawn = null;      // the folder the map last showed
 let status = {};
 let request = 0;       // ignores answers that arrive after a newer request
 let driveRequest = 0;  // the same, for the list of drives
+let mode = sessionStorage.getItem("mode") === "rings" ? "rings" : "blocks";
 
 const token = takeToken();
 
@@ -75,6 +78,7 @@ function share(size) {
   return `${part.toLocaleString(undefined, { maximumFractionDigits: part < 10 ? 1 : 0 })}%`;
 }
 
+const join = (path, name) => `${path === "/" ? "" : path}/${name}`;
 const isFolder = (item) => item.folder !== undefined;
 
 function kind(item) {
@@ -92,16 +96,15 @@ function make(tag, className, ...children) {
   return element;
 }
 
-function folderIcon() {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 15 12");
-  svg.setAttribute("class", "icon");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M0 1.5Q0 0 1.5 0H5l2 2h6.500Q15 2 15 3.500v7Q15 12 13.500 12h-12Q0 12 0 10.500z");
-  svg.append(path);
-  return svg;
+function shape(tag, attributes, ...children) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  element.append(...children);
+  return element;
 }
+
+const folderIcon = () => shape("svg", { viewBox: "0 0 15 12", class: "icon", "aria-hidden": "true" },
+  shape("path", { d: "M0 1.5Q0 0 1.5 0H5l2 2h6.500Q15 2 15 3.500v7Q15 12 13.500 12h-12Q0 12 0 10.500z" }));
 
 const swatch = (type) => make("span", `swatch t-${TYPES[type][0]}`);
 const named = (item) => make("span", "name", ...(isFolder(item) ? [folderIcon()] : []), item.name);
@@ -165,12 +168,11 @@ function drawMap() {
   // Keep the focus when the same folder is drawn again, such as after a resize.
   const focused = drawn === view && map.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   drawn = view;
-  const pixels = view.size ? (width * height) / view.size : 0;
-  let cut = view.items.findIndex((item) => item.size * pixels < MIN_AREA);
+  const least = mode === "rings" ? view.size * RING_SHARE : (view.size * MIN_AREA) / (width * height);
+  let cut = view.items.findIndex((item) => !item.size || item.size < least);
   if (cut < 0) cut = view.items.length;
   small = view.items.slice(cut);
   const blocks = view.items.slice(0, cut).map((item, index) => ({ item, key: String(index), size: item.size }));
-  const largest = blocks.length ? blocks[0].size : 0; // items come biggest first
   const rest = small.reduce((sum, item) => sum + item.size, 0);
   if (rest) {
     const many = { key: "small", size: rest };
@@ -178,13 +180,19 @@ function drawMap() {
     blocks.splice(place < 0 ? blocks.length : place, 0, many);
   }
 
-  const boxes = blocks.length ? squarify(blocks.map((block) => block.size), width, height) : [];
-  map.replaceChildren(...blocks.map((block, index) => drawBlock(block, boxes[index], largest)));
-  if (!blocks.length) {
+  map.setAttribute("aria-label", mode === "rings"
+    ? "Rings sized by space, each one a level deeper. Left and right move along a ring, up and down move out and in."
+    : "Blocks sized by space. Use the arrow keys to move between them.");
+  for (const button of document.querySelectorAll(".modes button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.act === mode));
+  }
+  if (blocks.length) map.replaceChildren(...(mode === "rings" ? [drawRings(blocks, width, height)] : drawBlocks(blocks, width, height)));
+  else {
+    map.replaceChildren();
     const words = STATES[view.state] || (view.items.length ? "Nothing in here takes up space." : "This folder is empty.");
     map.append(make("p", "empty", words));
   }
-  const buttons = [...map.querySelectorAll(".block")];
+  const buttons = [...map.querySelectorAll("[data-key]")];
   const current = buttons.find((button) => button.dataset.key === focused);
   if (buttons.length) (current || buttons[0]).tabIndex = 0;
   if (current) current.focus();
@@ -194,6 +202,15 @@ function drawMap() {
 }
 
 const smallTitle = () => `${whole.format(small.length)} smaller ${small.length === 1 ? "item" : "items"}`;
+
+const label = (item, size) =>
+  `${item ? item.name : smallTitle()}, ${bytes(size)}, ${share(size)}${item ? `, ${kind(item)}` : ""}`;
+
+function drawBlocks(blocks, width, height) {
+  const largest = view.items[0].size; // items come biggest first
+  const boxes = squarify(blocks.map((block) => block.size), width, height);
+  return blocks.map((block, index) => drawBlock(block, boxes[index], largest));
+}
 
 function drawBlock({ item, key, size }, box, largest) {
   const w = Math.max(box.w - GAP, 1), h = Math.max(box.h - GAP, 1);
@@ -205,7 +222,7 @@ function drawBlock({ item, key, size }, box, largest) {
   // The square root keeps middle-sized items from all looking faded.
   if (item) button.style.setProperty("--strength", `${45 + 55 * Math.sqrt(size / largest)}%`);
   const title = item ? item.name : smallTitle();
-  button.setAttribute("aria-label", `${title}, ${bytes(size)}, ${share(size)}${item ? `, ${kind(item)}` : ""}`);
+  button.setAttribute("aria-label", label(item, size));
   if (w >= 52 && h >= 28) {
     const words = make("span", "words", item ? named(item) : make("span", "name", title));
     if (h >= 46) words.append(make("span", "extra", bytes(size)));
@@ -214,6 +231,54 @@ function drawBlock({ item, key, size }, box, largest) {
   }
   if (item && isFolder(item) && w >= 80 && h >= 96 && item.mix.filter(Boolean).length > 1) button.append(mixBar(item.mix));
   return button;
+}
+
+// The first ring holds the same items as the blocks. Each further ring holds what is
+// inside the folders of the ring before it, as far as the server sent it.
+function drawRings(blocks, width, height) {
+  const radius = Math.min(width, height) / 2 - 3;
+  const hub = Math.max(radius * 0.24, 42);
+  const thick = (radius - hub) / RINGS;
+  const arcs = [];
+  const add = ({ item, key, size }, start, ring) => {
+    const end = start + (size / view.size) * 2 * Math.PI;
+    const arc = shape("path", {
+      d: sector(hub + ring * thick, hub + (ring + 1) * thick, start, end),
+      class: `arc ${item ? `t-${TYPES[item.type][0]}` : "many"}`,
+      role: "button", tabindex: "-1", "aria-label": label(item, size), "data-key": key,
+    });
+    arc.style.setProperty("--strength", `${100 - ring * 13}%`);
+    arcs.push(arc);
+    let from = start;
+    (item?.inside || []).forEach((child, index) => {
+      from = add({ item: child, key: `${key}.${index}`, size: child.size }, from, ring + 1);
+    });
+    return end;
+  };
+  let from = 0;
+  for (const block of blocks) from = add(block, from, 0);
+
+  const words = shape("text", { class: "hub-words", "aria-hidden": "true" }, bytes(view.size));
+  return shape("svg", { class: "rings", viewBox: `${-width / 2} ${-height / 2} ${width} ${height}` },
+    shape("circle", { class: view.trail.length > 1 ? "hub up" : "hub", r: hub - 3 }), words, ...arcs,
+    shape("path", { class: "mark" })); // last, so that it lies on top
+}
+
+// A piece of a ring. Angles are clockwise from the top.
+function sector(inner, outer, start, end) {
+  const circle = (r) => `M0 ${-r}A${r} ${r} 0 1 1 0 ${r}A${r} ${r} 0 1 1 0 ${-r}Z`;
+  if (end - start > 2 * Math.PI - 1e-4) return circle(outer) + circle(inner); // one arc cannot go all the way round
+  const at = (r, angle) => `${(r * Math.sin(angle)).toFixed(3)} ${(-r * Math.cos(angle)).toFixed(3)}`;
+  const large = end - start > Math.PI ? 1 : 0;
+  return `M${at(outer, start)}A${outer} ${outer} 0 ${large} 1 ${at(outer, end)}` +
+    `L${at(inner, end)}A${inner} ${inner} 0 ${large} 0 ${at(inner, start)}Z`;
+}
+
+function setMode(next) {
+  mode = next;
+  sessionStorage.setItem("mode", mode);
+  hideTip();
+  drawMap();
 }
 
 function listItem(item, key) {
@@ -280,11 +345,11 @@ async function go(id, { from, record = true } = {}) {
   const place = { scan: view.scan, folder: view.folder };
   if (record) history.pushState(place, ""); else history.replaceState(place, "");
   draw();
-  if (inside && !$("results").contains(document.activeElement)) map.querySelector(".block")?.focus({ focusVisible: false });
+  if (inside && !$("results").contains(document.activeElement)) map.querySelector("[data-key]")?.focus({ focusVisible: false });
   hideTip();
   if (from && !calm.matches) {
     const { left, top, width, height } = map.getBoundingClientRect();
-    map.animate([
+    map.animate(mode === "rings" ? [{ opacity: 0.3 }, { opacity: 1 }] : [
       { transformOrigin: "0 0", opacity: 0.3, transform: `translate(${from.left - left}px, ${from.top - top}px) scale(${from.width / width}, ${from.height / height})` },
       { transformOrigin: "0 0", opacity: 1, transform: "none" },
     ], { duration: 200, easing: "ease-out" });
@@ -295,14 +360,14 @@ function up() {
   if (view && view.trail.length > 1) go(view.trail.at(-2).folder);
 }
 
-function open(item, from) {
+function open(item, from, path = view.path) {
   if (isFolder(item)) go(item.folder, { from });
-  else showFile(item);
+  else showFile(item, path);
 }
 
-function showFile(item) {
+function showFile(item, path) {
   const facts = [
-    ["Location", `${view.path === "/" ? "" : view.path}/${item.name}`],
+    ["Location", join(path, item.name)],
     ["Type", TYPES[item.type][1]],
     ["Space used", item.counted ? bytes(item.size) : "None extra: this is a second name for a file already counted"],
   ];
@@ -572,12 +637,25 @@ async function follow(names = []) {
 
 function itemFor(element) {
   const key = element?.dataset.key;
-  return key === undefined || key === "small" ? null : view.items[key];
+  return key === undefined || key === "small" ? null : itemsTo(key).at(-1);
+}
+
+// A key such as "3.0.2" is a way down: item 3, the first item inside it, the third inside that.
+function itemsTo(key) {
+  const way = [];
+  let items = view.items;
+  for (const index of key.split(".")) {
+    way.push(items[index]);
+    items = items[index].inside;
+  }
+  return way;
 }
 
 function light(key) {
   for (const element of document.querySelectorAll(".hot")) element.classList.remove("hot");
   if (key !== undefined) for (const element of $("results").querySelectorAll(`[data-key="${key}"]`)) element.classList.add("hot");
+  const arc = key === undefined ? null : map.querySelector(`.arc[data-key="${key}"]`);
+  map.querySelector(".mark")?.setAttribute("d", arc ? arc.getAttribute("d") : "");
 }
 
 function hideTip() {
@@ -626,23 +704,43 @@ for (const area of [map, $("top")]) {
 // ---- Clicks and keys
 
 map.addEventListener("click", (event) => {
-  const block = event.target.closest(".block");
+  if (event.target.closest(".hub")) return up();
+  const block = event.target.closest("[data-key]");
   if (!block) return;
   const item = itemFor(block);
-  if (item) open(item, block.getBoundingClientRect()); else showSmall();
+  if (!item) return showSmall();
+  const path = itemsTo(block.dataset.key).slice(0, -1).reduce((above, folder) => join(above, folder.name), view.path);
+  open(item, block.getBoundingClientRect(), path);
 });
 
 map.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return; // a browser shortcut
+  const arc = event.target.closest(".arc");
+  if (arc && (event.key === "Enter" || event.key === " ")) { // a real button does this by itself
+    event.preventDefault();
+    if (!event.repeat) arc.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    return;
+  }
   const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-  const next = step && (step > 0 ? event.target.nextElementSibling : event.target.previousElementSibling);
   if (!step) return;
+  const next = arc ? nextArc(arc, event.key)
+    : step > 0 ? event.target.nextElementSibling : event.target.previousElementSibling;
   event.preventDefault();
   if (!next) return;
   event.target.tabIndex = -1;
   next.tabIndex = 0;
   next.focus();
 });
+
+function nextArc(arc, pressed) {
+  const { key } = arc.dataset;
+  const find = (wanted) => map.querySelector(`.arc[data-key="${wanted}"]`);
+  if (pressed === "ArrowUp") return find(`${key}.0`);
+  if (pressed === "ArrowDown") return key.includes(".") ? find(key.slice(0, key.lastIndexOf("."))) : null;
+  const depth = key.split(".").length;
+  const ring = [...map.querySelectorAll(".arc")].filter((other) => other.dataset.key.split(".").length === depth);
+  return ring.at((ring.indexOf(arc) + (pressed === "ArrowRight" ? 1 : -1)) % ring.length);
+}
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !details.open && !$("results").hidden) up();
@@ -651,6 +749,8 @@ document.addEventListener("keydown", (event) => {
 const actions = {
   pick,
   up,
+  blocks: () => setMode("blocks"),
+  rings: () => setMode("rings"),
   suggestions: showSuggestions,
   start() {
     history.pushState({ start: true }, "");
