@@ -31,6 +31,9 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 - **Rings** shows five folder levels at once: the inner ring is this folder, and
   each ring further out is one level deeper. Click any part to open it, or the
   middle to go up. Gaps are items too small to draw. **Blocks** switches back.
+- **Find** lists the biggest files of the whole scan, not just of this folder. Narrow
+  it down by name, kind or age, or look for folders by name. A folder inside another
+  match is not listed again.
 - **Suggestions** lists what you could remove from everything in the scan.
 - Results are a snapshot. Use **Rescan** after something changes.
 

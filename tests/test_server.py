@@ -64,6 +64,19 @@ class ServerTest(unittest.TestCase):
         for query in ("", "?scan=x"):
             self.assertEqual(self.ask("GET", f"/api/suggestions{query}")[0], 400)
 
+    def test_find(self):
+        self.assertEqual(self.ask("GET", "/api/find?scan=1")[0], 404)
+        self.ask("POST", "/api/scan", {"path": str(self.root)})
+        self.server.scanner.wait(10)
+        scan = self.server.scanner.tree.scan_id
+        for query, names in (("", ["a.txt"]), ("&q=A.T&kind=3&years=0", ["a.txt"]), ("&q=%C3%A9", []),
+                             ("&kind=0", []), ("&years=1", []), ("&kind=folders&q=i", ["in"])):
+            code, body = self.ask("GET", f"/api/find?scan={scan}{query}")
+            self.assertEqual((code, [item["name"] for item in json.loads(body)["items"]]), (200, names), query)
+        for query in ("&kind=99", "&kind=x", "&years=3", "&q=" + "x" * 201):
+            self.assertEqual(self.ask("GET", f"/api/find?scan={scan}{query}")[0], 400, query)
+        self.assertEqual(self.ask("GET", f"/api/find?scan={scan + 1}")[0], 404)
+
     def test_reveal(self):
         self.assertEqual(self.ask("POST", "/api/reveal", {"scan": 1, "folder": 0})[0], 404)
         self.ask("POST", "/api/scan", {"path": str(self.root)})
@@ -141,7 +154,7 @@ class ServerTest(unittest.TestCase):
 
     def test_token_is_required(self):
         for method, path in (("GET", "/api/status"), ("GET", "/api/folder?scan=1&id=0"),
-                             ("GET", "/api/suggestions?scan=1"), ("GET", "/api/drives"),
+                             ("GET", "/api/suggestions?scan=1"), ("GET", "/api/drives"), ("GET", "/api/find?scan=1"),
                              ("POST", "/api/show"), ("POST", "/api/reveal"), ("POST", "/api/trash"),
                              ("POST", "/api/scan"), ("POST", "/api/pick"), ("POST", "/api/cancel")):
             self.assertEqual(self.ask(method, path, X_Token="wrong")[0], 403, path)

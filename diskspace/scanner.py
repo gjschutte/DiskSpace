@@ -57,6 +57,25 @@ class Folder:
         return APPS if self.in_bundle else file_type(name)
 
 
+def folder_item(folder):
+    """A folder as the page gets it."""
+    return {
+        "folder": folder.id, "name": folder.name, "size": folder.size, "files": folder.files,
+        "mix": folder.mix, "state": folder.state,
+        "type": folder.mix.index(max(folder.mix)) if folder.size else OTHER,
+    }
+
+
+def file_item(folder, index):
+    """A file as the page gets it."""
+    name = folder.names[index]
+    size, length, modified = folder.numbers[index * 3:index * 3 + 3]
+    return {
+        "name": name, "size": max(size, 0), "length": length, "modified": modified,
+        "type": folder.type_of(name), "counted": size >= 0,
+    }
+
+
 def _is_inside_tool(path):
     """Whether a folder above this one has one of TOOL_MARKERS. Looks, but opens nothing."""
     while (above := os.path.dirname(path)) != path:
@@ -126,22 +145,13 @@ class Tree:
         """
         items = [
             {
-                "folder": child.id, "name": child.name, "size": child.size, "files": child.files,
-                "mix": child.mix, "state": child.state,
-                "type": child.mix.index(max(child.mix)) if child.size else OTHER,
+                **folder_item(child),
                 "inside": self._items(child, least, least, rings - 1) if rings and child.size >= least else [],
             }
             for child in folder.folders if child.size >= smallest
         ]
-        numbers = folder.numbers
-        for index, name in enumerate(folder.names):
-            size = max(numbers[index * 3], 0)
-            if size < smallest:
-                continue
-            items.append({
-                "name": name, "size": size, "length": numbers[index * 3 + 1], "modified": numbers[index * 3 + 2],
-                "type": folder.type_of(name), "counted": numbers[index * 3] >= 0,
-            })
+        items += [file_item(folder, index) for index in range(len(folder.names))
+                  if max(folder.numbers[index * 3], 0) >= smallest]
         items.sort(key=lambda item: (-item["size"], item["name"].lower()))
         return items
 
