@@ -1,8 +1,8 @@
 # DiskSpace
 
-See what is taking up space on your Mac. Pick a folder and everything in it is
-shown as a block sized by the space it takes and coloured by type, with the ten
-biggest items listed beside it.
+See what is taking up space on your Mac. Pick a drive or folder and everything in
+it is shown as a block sized by the space it takes and coloured by type, with the
+ten biggest items listed beside it.
 
 Measuring only reads: it never changes or opens your files. DiskSpace moves
 something to the Trash only when you ask for it in **Suggestions** and confirm it.
@@ -26,8 +26,21 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 - The stronger a block's colour, the bigger the item is compared with the others
   in the same folder.
 - Items too small for a block are listed under "smaller items".
+- **Rings** shows five folder levels at once: the inner ring is this folder, and
+  each ring further out is one level deeper. Click any part to open it, or the
+  middle to go up. Gaps are items too small to draw. **Blocks** switches back.
 - **Suggestions** lists what you could remove from everything in the scan.
 - Results are a snapshot. Use **Rescan** after something changes.
+
+## Drives
+
+The start screen lists the connected drives with their free space. Click one to
+measure all of it. Network drives can take a while; "Not answering" means a drive
+did not report its space in time.
+
+Finder may show more free space, because it also counts space that macOS can
+clear when needed. Folders shared by one network device can each report the space
+of the whole device.
 
 ## What the sizes mean
 

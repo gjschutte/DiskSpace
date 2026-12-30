@@ -32,6 +32,8 @@ The tests cover only the Python side; check changes to `diskspace/static/` in a 
 4. `/api/suggestions?scan=<scan id>` returns advice for the whole scan. `suggest()` in `suggestions.py` works it out from the finished `Tree` on the first request, and the result is kept in `Tree.suggestions`.
 5. `POST /api/show` selects a place from that result in Finder, and `POST /api/trash` moves it to the Trash and marks it `moved`. The tree itself stays a snapshot until the next scan.
 
+The start screen also asks `/api/drives`: `list_drives()` in `drives.py` reads `/sbin/mount` and the free space of each drive, with one short deadline because a sleeping network drive can block forever.
+
 Details that span files or are easy to break:
 
 - **Types are sent as positions, not names.** The order of `TYPES` in `filetypes.py` must match `TYPES` in `app.js`. The CSS has a colour pair (`--video`, `--video-2`) and a `t-<name>` class for each type.
@@ -42,6 +44,8 @@ Details that span files or are easy to break:
 - **Drives:** a scan stays on its starting drive and the Mac's data volume. `/System/Volumes` is skipped because it shows the same files again; `/Volumes` is the one path that crosses drives.
 - **Folder states** (`ok`, `denied`, `cloud`, `drive`) are defined in `scanner.py` and explained to the user by `STATES` in `app.js`.
 - `describe()` returns items biggest first, and both the treemap layout and the "Ten biggest" list rely on that.
+- **The ring view needs several levels at once**, so in `describe()` a folder item has `inside`: its own items, nested up to `RINGS` levels and only those of at least `RING_SHARE` of the folder on screen. Both numbers must match `app.js`; without the limits an answer could hold the whole scan.
+- **`data-key` is a way down through `inside`**: `"3.0.2"` is item 3, its first item, the third in that. Blocks and "Ten biggest" use only the first number, and `small` stands for the smaller items.
 - **Suggestions must stay safe advice.** `suggest()` never touches the disk, and its commands are fixed text that never contains a file name. Name, size and age rules apply only to `PERSONAL` areas: not `~/Library`, hidden folders, installed packages, or any folder with an extension (`DOCUMENT`), such as a Photos library. Only the file types in `FILE_KINDS` are suggested on their own. Prefer such broad rules to longer lists of exceptions. Paths are compared through `_plain()`, because a typed path can differ in case. A matched folder claims everything below it, which relies on parents coming first.
 - **Suggestions are written for people who are not technical.** Each says what it is, how safe removal is, what happens then and how to do it, in everyday words. Technical terms and commands belong only in the `DEVELOPER` group, which starts closed; a test checks this. Safety labels are sent as positions: `SAFE`, `CHECK`, `FINAL` in `suggestions.py` must match `SAFETY` in `app.js`.
 - Browser history entries hold `{scan, folder}`. After a rescan, folder ids change, so `follow(names)` finds its way back by folder name.

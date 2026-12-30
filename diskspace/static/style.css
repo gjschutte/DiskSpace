@@ -92,6 +92,16 @@ button.plain:not(.block) { background: none; border-color: transparent; text-dec
 .count strong { font-size: 28px; font-weight: 650; }
 .path { width: 100%; height: 3em; overflow: hidden; overflow-wrap: anywhere; color: var(--quiet); }
 
+#drives { width: 100%; }
+#drives h2 { margin: 0 0 6px; font-size: 15px; }
+#drive-list { display: grid; gap: 8px; }
+button.drive:not(.block) { width: 100%; display: grid; gap: 4px; padding: 10px 12px; text-align: left; white-space: normal; }
+.drive .title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.drive .name { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.drive .size { flex: none; font-variant-numeric: tabular-nums; }
+.used { display: block; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.used i { display: block; height: 100%; background: var(--focus); }
+
 /* Results */
 #results { height: 100dvh; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -132,6 +142,24 @@ span.crumb { font-weight: 650; }
 .block:hover, .block.hot, .block:focus-visible { box-shadow: inset 0 0 0 2px var(--text), inset 0 0 0 4px var(--surface); }
 .block:focus-visible { outline: none; }
 .block.many { color: var(--text); background: repeating-linear-gradient(135deg, var(--hover) 0 6px, var(--surface) 6px 12px); border: 1px solid var(--line); }
+.modes { display: flex; gap: 4px; margin-left: auto; }
+.modes button[aria-pressed=true]:not(.block) { background: var(--text); border-color: var(--text); color: var(--page); }
+.rings { position: absolute; inset: 0; width: 100%; height: 100%; }
+.arc {
+  cursor: pointer;
+  /* app.js sets --strength: the further out the ring, the paler its colour. */
+  fill: color-mix(in srgb, var(--colour) var(--strength, 100%), var(--soft));
+  fill-rule: evenodd;
+  stroke: var(--page);
+  stroke-width: 1;
+}
+.arc.many { fill: var(--line); }
+.arc:focus-visible { outline: none; stroke: var(--focus); stroke-width: 3; }
+.mark { fill: none; stroke: var(--text); stroke-width: 2.5; pointer-events: none; }
+.hub { fill: var(--surface); }
+.hub.up { cursor: pointer; }
+.hub.up:hover { fill: var(--hover); }
+.hub-words { fill: var(--text); font-weight: 650; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .icon { width: 1em; height: .8em; margin-right: 5px; fill: currentColor; }
 .mix { display: flex; gap: 1px; height: 6px; background: var(--surface); }
 .block .mix { position: absolute; inset: auto 6px 6px; padding: 1px; height: 7px; border-radius: 2px; }

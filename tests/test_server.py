@@ -44,6 +44,12 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.ask("GET", f"/api/folder?{query}")[0], 404)
         self.assertEqual(self.ask("GET", "/api/folder?id=x")[0], 400)
 
+    def test_drives(self):
+        drives = [{"name": "Disk", "path": "/"}]
+        with mock.patch.object(server_module, "list_drives", return_value=drives):
+            code, body = self.ask("GET", "/api/drives")
+        self.assertEqual((code, json.loads(body)), (200, {"drives": drives}))
+
     def test_suggestions(self):
         self.assertEqual(self.ask("GET", "/api/suggestions?scan=1")[0], 404)
         self.ask("POST", "/api/scan", {"path": str(self.root)})
@@ -111,7 +117,7 @@ class ServerTest(unittest.TestCase):
 
     def test_token_is_required(self):
         for method, path in (("GET", "/api/status"), ("GET", "/api/folder?scan=1&id=0"),
-                             ("GET", "/api/suggestions?scan=1"),
+                             ("GET", "/api/suggestions?scan=1"), ("GET", "/api/drives"),
                              ("POST", "/api/show"), ("POST", "/api/trash"),
                              ("POST", "/api/scan"), ("POST", "/api/pick"), ("POST", "/api/cancel")):
             self.assertEqual(self.ask(method, path, X_Token="wrong")[0], 403, path)
