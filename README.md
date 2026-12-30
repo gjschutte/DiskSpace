@@ -21,6 +21,8 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 - Click a folder to go in. Come out with **Up**, Escape, the path at the top or
   the browser's Back button.
 - Click a file for its location, size and date.
+- **Show in Finder** at the top shows the folder you are in. For a file, it is in
+  the file's details.
 - A folder has the colour of the type that takes the most space inside it. The
   strip along its bottom edge shows the full mix.
 - The stronger a block's colour, the bigger the item is compared with the others

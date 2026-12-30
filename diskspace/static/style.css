@@ -257,6 +257,7 @@ dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 .suggestion details > :not(summary) { margin-left: 16px; }
 .suggestion h4 { margin: 10px 0 2px; font-size: 13px; }
 .steps { padding-left: 20px; list-style: decimal; }
+#details-body dl + .row { flex-wrap: wrap; align-items: center; margin: 14px 2px 2px; }
 #details-body code { display: block; margin-top: 4px; padding: 6px 8px; border-radius: 4px; background: var(--hover); overflow-wrap: anywhere; user-select: all; }
 .place + .place { margin-top: 10px; }
 .place p { overflow-wrap: anywhere; }
@@ -270,6 +271,6 @@ dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
   aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
   header { flex-wrap: wrap; }
   nav { order: 1; flex-basis: 100%; }
-  .actions { margin-left: auto; }
+  .actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
   .below { flex-wrap: wrap; }
 }

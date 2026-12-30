@@ -158,6 +158,23 @@ class ActionsTest(unittest.TestCase):
         show_in_finder(path)  # opening a file would start an app
         self.run.assert_called_once_with("/usr/bin/open", "-R", path)
 
+    def test_a_hidden_app_is_not_started(self):
+        app = self.home / ".tools" / "Some.app"
+        app.mkdir(parents=True)
+        link = self.home / ".tools" / "link"
+        link.symlink_to(app)
+        for path in (app, link):
+            show_in_finder(str(path))
+            self.run.assert_called_with("/usr/bin/open", "-R", str(path))
+
+    def test_a_hidden_icloud_folder_is_not_opened(self):
+        path = self.home / ".cloud"
+        path.mkdir()
+        info = mock.Mock(st_mode=path.stat().st_mode, st_flags=actions.SF_DATALESS)
+        with mock.patch.object(actions.os, "lstat", return_value=info):
+            show_in_finder(str(path))
+        self.run.assert_called_once_with("/usr/bin/open", "-R", str(path))
+
 
 if __name__ == "__main__":
     unittest.main()

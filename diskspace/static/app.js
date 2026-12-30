@@ -360,14 +360,15 @@ function up() {
   if (view && view.trail.length > 1) go(view.trail.at(-2).folder);
 }
 
-function open(item, from, path = view.path) {
+// `parent` is the folder the item is in: anything with a `folder` id and a `path`.
+function open(item, from, parent = view) {
   if (isFolder(item)) go(item.folder, { from });
-  else showFile(item, path);
+  else showFile(item, parent);
 }
 
-function showFile(item, path) {
+function showFile(item, parent) {
   const facts = [
-    ["Location", join(path, item.name)],
+    ["Location", join(parent.path, item.name)],
     ["Type", TYPES[item.type][1]],
     ["Space used", item.counted ? bytes(item.size) : "None extra: this is a second name for a file already counted"],
   ];
@@ -375,7 +376,26 @@ function showFile(item, path) {
   facts.push(["Modified", new Date(item.modified * 1000).toLocaleString([], { dateStyle: "long", timeStyle: "short" })]);
   const list = make("dl");
   for (const [term, value] of facts) list.append(make("dt", "", term), make("dd", "", value));
-  openDetails(item.name, list);
+  const { scan } = view;
+  const message = make("span");
+  message.setAttribute("role", "status");
+  const finder = make("button", "", "Show in Finder");
+  finder.type = "button";
+  finder.addEventListener("click", async () => {
+    message.textContent = "";
+    try {
+      await ask("/api/reveal", { scan, folder: parent.folder, name: item.name });
+    } catch (error) { message.textContent = error.message; }
+  });
+  openDetails(item.name, list, make("div", "row", finder, message));
+}
+
+async function showFolder() {
+  try {
+    await ask("/api/reveal", { scan: view.scan, folder: view.folder });
+  } catch (error) {
+    openDetails("Show in Finder", make("p", "", error.message));
+  }
 }
 
 function showSmall() {
@@ -709,8 +729,9 @@ map.addEventListener("click", (event) => {
   if (!block) return;
   const item = itemFor(block);
   if (!item) return showSmall();
-  const path = itemsTo(block.dataset.key).slice(0, -1).reduce((above, folder) => join(above, folder.name), view.path);
-  open(item, block.getBoundingClientRect(), path);
+  const parent = itemsTo(block.dataset.key).slice(0, -1)
+    .reduce((above, { folder, name }) => ({ folder, path: join(above.path, name) }), view);
+  open(item, block.getBoundingClientRect(), parent);
 });
 
 map.addEventListener("keydown", (event) => {
@@ -751,6 +772,7 @@ const actions = {
   up,
   blocks: () => setMode("blocks"),
   rings: () => setMode("rings"),
+  finder: showFolder,
   suggestions: showSuggestions,
   start() {
     history.pushState({ start: true }, "");
