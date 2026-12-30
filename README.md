@@ -23,6 +23,8 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 - Click a file for its location, size and date.
 - **Show in Finder** at the top shows the folder you are in. For a file, it is in
   the file's details.
+- A file's details also show the suggestion it belongs to, if there is one. That can
+  be about the whole folder the file is in.
 - A folder has the colour of the type that takes the most space inside it. The
   strip along its bottom edge shows the full mix.
 - The stronger a block's colour, the bigger the item is compared with the others

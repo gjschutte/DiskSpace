@@ -36,6 +36,8 @@ The tests cover only the Python side; check changes to `diskspace/static/` in a 
 
 `/api/find?scan=&q=&kind=&years=` searches the whole tree (`find()` in `search.py`) and sends the 200 biggest matches with the count and size of all. It is one pass without an index, a fraction of a second for a full drive. Two things keep that size honest: further hard links are skipped, and so is a folder inside a matching folder.
 
+A file's details show the suggestions it belongs to: `showAdvice()` compares its path with the places in `/api/suggestions`, where a place without a `length` is a folder that covers everything in it. What `suggest()` cuts off (`MOST_ITEMS`, `MOST_PLACES`) is not found this way.
+
 The start screen also asks `/api/drives`: `list_drives()` in `drives.py` reads `/sbin/mount` and the free space of each drive, with one short deadline because a sleeping network drive can block forever.
 
 Details that span files or are easy to break:
