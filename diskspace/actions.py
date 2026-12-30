@@ -6,6 +6,8 @@ import os
 import stat
 import subprocess
 
+from .scanner import SF_DATALESS
+
 # Unlike a Finder command, this reports an error where there is no Trash, instead
 # of deleting at once. The path is passed as an argument, never as part of the script.
 TRASH_SCRIPT = """
@@ -26,11 +28,17 @@ class LastCopy(ActionError):
 
 
 def show_in_finder(path):
-    if not os.path.lexists(path):
-        raise ActionError("It is no longer there. Rescan to update the suggestions.")
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise ActionError("It is no longer there. Rescan to see what has changed.") from None
     # Finder hides names that start with a dot, so selecting one shows nothing: open it instead.
+    # Not with an extension, because opening an app starts it, and not a folder that is
+    # only in iCloud, because opening it makes macOS download it.
     hidden = any(name.startswith(".") for name in path.split(os.sep))
-    if not _run("/usr/bin/open", *(() if hidden and os.path.isdir(path) else ("-R",)), path):
+    plain = stat.S_ISDIR(info.st_mode) and not os.path.splitext(path)[1]
+    in_cloud = getattr(info, "st_flags", 0) & SF_DATALESS
+    if not _run("/usr/bin/open", *(() if hidden and plain and not in_cloud else ("-R",)), path):
         raise ActionError("Finder could not show it.")
 
 

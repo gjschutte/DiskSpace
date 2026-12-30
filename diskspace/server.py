@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import os
 import secrets
 import subprocess
 import threading
@@ -95,6 +96,8 @@ class Handler(BaseHTTPRequestHandler):
             self._pick()
         elif self.path == "/api/scan":
             self._scan()
+        elif self.path == "/api/reveal":
+            self._reveal()
         elif self.path == "/api/show":
             self._act(self._show)
         elif self.path == "/api/trash":
@@ -128,6 +131,29 @@ class Handler(BaseHTTPRequestHandler):
             self.server.scanner.start(path)
         except ScanError as error:
             self._error(400, str(error))
+        else:
+            self._json(200, {})
+
+    def _reveal(self):
+        """Select a folder of the scan, or a file in it, in Finder. The page never sends a path."""
+        try:
+            body = self._body()
+            scan, number, name = body["scan"], body["folder"], body.get("name")
+            if type(scan) is not int or type(number) is not int or not isinstance(name, str | None):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self._error(400, "That request could not be read.")
+            return
+        tree = self.server.scanner.tree
+        folder = tree.folders[number] if tree and tree.scan_id == scan and 0 <= number < len(tree.folders) else None
+        if not folder or (name is not None and name not in folder.names):
+            self._error(404, "That item is not in the latest scan.")
+            return
+        path = tree.path_of(folder)
+        try:
+            show_in_finder(path if name is None else os.path.join(path, name))
+        except ActionError as error:
+            self._error(409, str(error))
         else:
             self._json(200, {})
 

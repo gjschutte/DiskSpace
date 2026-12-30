@@ -47,6 +47,21 @@ def _measure(drive):
     drive["space"] = usage
 
 
+def used_space(path):
+    """How much is in use on the drive that starts at `path`.
+
+    None for anything else, and for a network drive: a share reports its whole device.
+    """
+    if not os.path.ismount(path):  # most scans: no need to run anything
+        return None
+    if not any(path == drive and "local" in options for drive, options in _mounts()):
+        return None
+    try:
+        return shutil.disk_usage(path).used
+    except OSError:
+        return None
+
+
 def list_drives():
     """The startup drive first, then the others by name. Sizes are None if a drive does not answer."""
     drives = [

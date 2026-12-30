@@ -64,6 +64,30 @@ class ServerTest(unittest.TestCase):
         for query in ("", "?scan=x"):
             self.assertEqual(self.ask("GET", f"/api/suggestions{query}")[0], 400)
 
+    def test_reveal(self):
+        self.assertEqual(self.ask("POST", "/api/reveal", {"scan": 1, "folder": 0})[0], 404)
+        self.ask("POST", "/api/scan", {"path": str(self.root)})
+        self.server.scanner.wait(10)
+        tree = self.server.scanner.tree
+        scan, inside = tree.scan_id, tree.folders[0].folders[0].id
+        folder = self.root.resolve() / "in"
+        with mock.patch.object(actions, "_run", return_value=True) as run:
+            for body, path in (({"folder": inside}, folder), ({"folder": inside, "name": "a.txt"}, folder / "a.txt")):
+                self.assertEqual(self.ask("POST", "/api/reveal", {"scan": scan, **body})[0], 200)
+                run.assert_called_once_with("/usr/bin/open", "-R", str(path))
+                run.reset_mock()
+            for body, code in (({"scan": scan + 1, "folder": 0}, 404), ({"scan": scan, "folder": 99}, 404),
+                               ({"scan": scan, "folder": -1}, 404), ({"scan": scan, "folder": "0"}, 400),
+                               ({"scan": scan, "folder": 0, "name": "in/a.txt"}, 404),
+                               ({"scan": scan, "folder": inside, "name": "../in/a.txt"}, 404),
+                               ({"scan": scan, "folder": inside, "name": ""}, 404),
+                               ({"scan": scan, "folder": inside, "name": 3}, 400), ({"scan": scan}, 400), ([], 400)):
+                self.assertEqual(self.ask("POST", "/api/reveal", body)[0], code, body)
+            (folder / "a.txt").unlink()
+            code, _ = self.ask("POST", "/api/reveal", {"scan": scan, "folder": inside, "name": "a.txt"})
+            self.assertEqual(code, 409)
+            run.assert_not_called()
+
     def test_move_to_trash(self):
         home = self.root.resolve()
         (home / "Downloads").mkdir()
@@ -118,7 +142,7 @@ class ServerTest(unittest.TestCase):
     def test_token_is_required(self):
         for method, path in (("GET", "/api/status"), ("GET", "/api/folder?scan=1&id=0"),
                              ("GET", "/api/suggestions?scan=1"), ("GET", "/api/drives"),
-                             ("POST", "/api/show"), ("POST", "/api/trash"),
+                             ("POST", "/api/show"), ("POST", "/api/reveal"), ("POST", "/api/trash"),
                              ("POST", "/api/scan"), ("POST", "/api/pick"), ("POST", "/api/cancel")):
             self.assertEqual(self.ask(method, path, X_Token="wrong")[0], 403, path)
 

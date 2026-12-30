@@ -21,6 +21,8 @@ Use `--port 8000` for a fixed port, or `--no-browser` to only print the address.
 - Click a folder to go in. Come out with **Up**, Escape, the path at the top or
   the browser's Back button.
 - Click a file for its location, size and date.
+- **Show in Finder** at the top shows the folder you are in. For a file, it is in
+  the file's details.
 - A folder has the colour of the type that takes the most space inside it. The
   strip along its bottom edge shows the full mix.
 - The stronger a block's colour, the bigger the item is compared with the others
@@ -41,6 +43,11 @@ did not report its space in time.
 Finder may show more free space, because it also counts space that macOS can
 clear when needed. Folders shared by one network device can each report the space
 of the whole device.
+
+After measuring a whole drive, a line below the map says how much more is in use
+on it than was found, such as storage of macOS itself, snapshots and folders that
+could not be read. Click it for an explanation. It is not shown for network
+drives, or when the difference is under 1%.
 
 ## What the sizes mean
 
