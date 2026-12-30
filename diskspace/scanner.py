@@ -9,6 +9,7 @@ import threading
 import time
 from array import array
 
+from .drives import used_space
 from .filetypes import APPS, OTHER, TYPES, file_type, is_bundle
 
 SF_DATALESS = 0x40000000  # macOS: contents live in iCloud and are not on this disk
@@ -21,6 +22,9 @@ TOOL_MARKERS = ("conda-meta", "CACHEDIR.TAG", "pyvenv.cfg")
 # this share of the folder on screen. RING_SHARE must match app.js.
 RINGS = 5
 RING_SHARE = 0.003
+
+# Less hidden space than this share of what is in use is not worth mentioning.
+HIDDEN_SHARE = 0.01
 
 # Why a folder's contents are missing from the results.
 READ, DENIED, IN_CLOUD, OTHER_DRIVE = "ok", "denied", "cloud", "drive"
@@ -77,6 +81,7 @@ class Tree:
         self.unreadable = 0
         self.in_cloud = 0
         self.other_drives = 0
+        self.hidden = 0  # in use on the drive, but in nothing the scan found
         self.inside_tool = False  # the scan started below a folder with one of TOOL_MARKERS
         self.suggestions = None  # worked out when first asked for
 
@@ -96,6 +101,12 @@ class Tree:
                 parent.files += folder.files
                 for index, size in enumerate(folder.mix):
                     parent.mix[index] += size
+
+    def compare(self, used):
+        """Work out the hidden space. `used` is None if the scan was not of a whole drive."""
+        # Files can share space, so a scan can also find more than is in use.
+        if used and used - self.folders[0].size >= used * HIDDEN_SHARE:
+            self.hidden = used - self.folders[0].size
 
     def trail(self, folder):
         """The folders from the top of the scan down to this one."""
@@ -148,6 +159,7 @@ class Tree:
             "size": folder.size, "files": folder.files, "mix": folder.mix, "items": items,
             "finished": self.finished, "unreadable": self.unreadable,
             "inCloud": self.in_cloud, "otherDrives": self.other_drives,
+            "hidden": 0 if folder.parent else self.hidden,
         }
 
 
@@ -259,6 +271,7 @@ class Scanner:
             self._files += folder.files
             self._bytes += folder.size
         tree.add_up()
+        tree.compare(used_space(path))
         tree.finished = time.time()
         return tree
 

@@ -56,6 +56,22 @@ class DrivesTest(unittest.TestCase):
             with mock.patch.object(drives.subprocess, "run", side_effect=error):
                 self.assertEqual(drives.list_drives(), [])
 
+    def test_used_space_only_of_a_whole_local_drive(self):
+        result = mock.Mock(returncode=0, stdout=MOUNTS)
+        with mock.patch.object(drives.subprocess, "run", return_value=result) as run, \
+                mock.patch.object(drives.os.path, "ismount", side_effect=lambda path: path != "/Users"), \
+                mock.patch.object(drives.shutil, "disk_usage", return_value=USAGE) as usage:
+            self.assertIsNone(drives.used_space("/Users"))
+            run.assert_not_called()
+            self.assertEqual(drives.used_space("/"), 60)
+            self.assertEqual(drives.used_space("/Volumes/My (old) disk on desk"), 60)
+            usage.reset_mock()
+            for path in ("/Volumes/Public", "/Volumes/Recovery"):
+                self.assertIsNone(drives.used_space(path))
+            usage.assert_not_called()
+            usage.side_effect = OSError
+            self.assertIsNone(drives.used_space("/"))
+
     def test_startup_name(self):
         with mock.patch.object(drives.os, "listdir", side_effect=OSError):
             self.assertEqual(drives._startup_name(), "This Mac")

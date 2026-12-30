@@ -44,6 +44,11 @@ Finder may show more free space, because it also counts space that macOS can
 clear when needed. Folders shared by one network device can each report the space
 of the whole device.
 
+After measuring a whole drive, a line below the map says how much more is in use
+on it than was found, such as storage of macOS itself, snapshots and folders that
+could not be read. Click it for an explanation. It is not shown for network
+drives, or when the difference is under 1%.
+
 ## What the sizes mean
 
 - Sizes are the space used on disk, in the same units as Finder (1 GB is

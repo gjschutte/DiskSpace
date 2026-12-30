@@ -82,6 +82,14 @@ class ScannerTest(unittest.TestCase):
             items = items[0].get("inside")
         self.assertEqual(names, ["a", "b", "c", "d", "e"])  # five rings, so not deep.bin
 
+    def test_hidden_space(self):
+        self.write("in/a.bin", 1_000_000)
+        size = self.look()["size"]
+        for used, hidden in ((None, 0), (size * 2, size), (size + 10, 0), (size // 2, 0)):
+            with self.subTest(used=used), mock.patch.object(scanner_module, "used_space", return_value=used):
+                tree = scan(self.root).tree
+                self.assertEqual((tree.describe(0)["hidden"], tree.describe(1)["hidden"]), (hidden, 0))
+
     def test_ring_limits_match_the_page(self):
         script = (STATIC / "app.js").read_text()
         for name in ("RINGS", "RING_SHARE"):
