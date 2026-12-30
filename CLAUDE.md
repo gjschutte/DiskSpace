@@ -34,6 +34,8 @@ The tests cover only the Python side; check changes to `diskspace/static/` in a 
 
 `POST /api/reveal` shows any folder of the scan, or a file in it, in Finder. The page sends the scan id, the folder id and the file's name, which must be one the scan found there. `show_in_finder()` only selects: it opens a folder only when Finder would hide it, and never an app (that starts it) or a folder that is only in iCloud (that downloads it).
 
+`/api/find?scan=&q=&kind=&years=` searches the whole tree (`find()` in `search.py`) and sends the 200 biggest matches with the count and size of all. It is one pass without an index, a fraction of a second for a full drive. Two things keep that size honest: further hard links are skipped, and so is a folder inside a matching folder.
+
 The start screen also asks `/api/drives`: `list_drives()` in `drives.py` reads `/sbin/mount` and the free space of each drive, with one short deadline because a sleeping network drive can block forever.
 
 Details that span files or are easy to break:

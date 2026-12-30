@@ -6,13 +6,16 @@ import os
 import secrets
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .actions import ActionError, LastCopy, move_to_trash, show_in_finder
 from .drives import list_drives
+from .filetypes import TYPES
 from .scanner import ScanError, Scanner
+from .search import FILES, FOLDERS, find
 from .suggestions import find_place, mark_moved, suggest
 
 STATIC = Path(__file__).parent / "static"
@@ -22,6 +25,9 @@ PAGES = {
     "/style.css": ("style.css", "text/css"),
 }
 MAX_BODY = 64 * 1024
+KINDS = {FILES: FILES, FOLDERS: FOLDERS, **{str(number): number for number in range(len(TYPES))}}
+YEARS = {"0": 0, "1": 1, "2": 2, "5": 5}
+LONGEST_SEARCH = 200
 PICK_SCRIPT = ("activate", 'POSIX path of (choose folder with prompt "Choose a folder to measure")')
 
 
@@ -83,6 +89,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"drives": list_drives()})
         elif url.path == "/api/folder":
             self._folder(parse_qs(url.query))
+        elif url.path == "/api/find":
+            self._search(parse_qs(url.query))
         elif url.path == "/api/suggestions":
             self._suggestions(parse_qs(url.query))
         else:
@@ -200,6 +208,19 @@ class Handler(BaseHTTPRequestHandler):
         if found:
             tree, folder = found
             self._json(200, tree.describe(folder))
+
+    def _search(self, query):
+        found = self._find(query)
+        if not found:
+            return
+        words = query.get("q", [""])[0]
+        kind = KINDS.get(query.get("kind", [FILES])[0])
+        years = YEARS.get(query.get("years", ["0"])[0])
+        if kind is None or years is None or len(words) > LONGEST_SEARCH:
+            self._error(400, "That request could not be read.")
+            return
+        before = time.time() - years * 365 * 24 * 60 * 60 if years else None
+        self._json(200, find(found[0], words, kind, before))
 
     def _suggestions(self, query):
         found = self._find(query)

@@ -29,6 +29,8 @@ let drawn = null;      // the folder the map last showed
 let status = {};
 let request = 0;       // ignores answers that arrive after a newer request
 let driveRequest = 0;  // the same, for the list of drives
+let findRequest = 0;   // and for Find
+const wanted = { q: "", kind: "files", years: "0" }; // what Find looks for, kept until a reload
 let mode = sessionStorage.getItem("mode") === "rings" ? "rings" : "blocks";
 
 const token = takeToken();
@@ -368,7 +370,7 @@ function open(item, from, parent = view) {
   else showFile(item, parent);
 }
 
-function showFile(item, parent) {
+function showFile(item, parent, found = false) {
   const facts = [
     ["Location", join(parent.path, item.name)],
     ["Type", TYPES[item.type][1]],
@@ -389,7 +391,7 @@ function showFile(item, parent) {
       await ask("/api/reveal", { scan, folder: parent.folder, name: item.name });
     } catch (error) { message.textContent = error.message; }
   });
-  openDetails(item.name, list, make("div", "row", finder, message));
+  openDetails(item.name, list, make("div", "row", finder, ...(found ? [mapButton(parent.folder)] : []), message));
 }
 
 const hiddenTitle = () => `${bytes(view.hidden)} more is in use on this drive`;
@@ -405,6 +407,86 @@ function showHidden() {
     make("p", "", "DiskSpace compared what it measured with what the drive reports as used. The rest is not in any file it could find. It can be:"),
     make("ul", "reasons", ...reasons.map((reason) => make("li", "", reason))),
     make("p", "message", "It is not in the map, because there is nothing to open."));
+}
+
+function mapButton(folder) {
+  const button = make("button", "", "Show in map");
+  button.type = "button";
+  button.addEventListener("click", () => {
+    details.close();
+    go(folder);
+  });
+  return button;
+}
+
+function showFind() {
+  const { scan } = view;
+  const summary = make("p");
+  summary.setAttribute("role", "status");
+  const list = make("ol", "found");
+  let timer;
+
+  const look = async (mine) => {
+    try {
+      const answer = await ask(`/api/find?${new URLSearchParams({ scan, ...wanted })}`);
+      if (mine !== findRequest) return;
+      summary.textContent = foundWords(answer);
+      list.replaceChildren(...answer.items.map(foundItem));
+      $("details-body").scrollTop = 0;
+    } catch (error) {
+      if (mine !== findRequest) return;
+      summary.textContent = error.message;
+      list.replaceChildren();
+    }
+  };
+  const change = (key, value, wait) => {
+    wanted[key] = value;
+    years.disabled = wanted.kind === "folders"; // the scan keeps no date for them
+    clearTimeout(timer);
+    const mine = ++findRequest;
+    timer = setTimeout(look, wait, mine);
+  };
+  const menu = (key, options) => {
+    const select = make("select", "", ...options.map(([value, words]) => {
+      const option = make("option", "", words);
+      option.value = value;
+      return option;
+    }));
+    select.value = wanted[key];
+    select.addEventListener("change", () => change(key, select.value, 0));
+    return select;
+  };
+
+  const name = make("input");
+  Object.assign(name, { value: wanted.q, maxLength: 200, autocomplete: "off", spellcheck: false });
+  name.addEventListener("input", () => change("q", name.value, 200));
+  const kinds = menu("kind", [["files", "All files"], ...TYPES.map(([, words], type) => [String(type), words]), ["folders", "Folders"]]);
+  const years = menu("years", [["0", "Any time"], ["1", "Over 1 year ago"], ["2", "Over 2 years ago"], ["5", "Over 5 years ago"]]);
+  openDetails("Find in the whole scan", make("div", "find", make("label", "", "Name contains", name),
+    make("label", "", "Kind", kinds), make("label", "", "Last changed", years)), summary, list);
+  name.focus();
+  change("q", name.value, 0);
+}
+
+function foundWords({ count, size, items }) {
+  if (!count) return "Nothing found.";
+  const things = wanted.kind === "folders" ? `${whole.format(count)} ${count === 1 ? "folder" : "folders"}` : files(count);
+  return `${things}, ${bytes(size)}.${count > items.length ? ` Showing the ${whole.format(items.length)} biggest.` : ""}`;
+}
+
+function foundItem(item) {
+  const place = make("span", "kind", item.parent.path);
+  place.title = item.parent.path;
+  const date = isFolder(item) ? "" : new Date(item.modified * 1000).toLocaleDateString([], { dateStyle: "medium" });
+  const button = make("button", "item", swatch(item.type), named(item), make("span", "size", bytes(item.size)),
+    place, make("span", "share", date));
+  button.type = "button";
+  button.addEventListener("click", () => {
+    if (!isFolder(item)) return showFile(item, item.parent, true);
+    details.close();
+    go(item.folder);
+  });
+  return make("li", "", button);
 }
 
 async function showFolder() {
@@ -790,6 +872,7 @@ const actions = {
   blocks: () => setMode("blocks"),
   rings: () => setMode("rings"),
   finder: showFolder,
+  find: showFind,
   suggestions: showSuggestions,
   start() {
     history.pushState({ start: true }, "");
